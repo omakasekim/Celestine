@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmath = @import("fmath.zig");
 
 pub const FilterType = enum(u32) {
     lowpass = 0,
@@ -80,12 +81,12 @@ pub const StateVariableFilter = struct {
     pub fn setCutoff(self: *StateVariableFilter, cutoff_hz: f32) void {
         if (!std.math.isFinite(cutoff_hz)) return;
         const nyquist = self.sample_rate * 0.49;
-        self.cutoff = std.math.clamp(cutoff_hz, 20.0, nyquist);
+        self.cutoff = fmath.clamp(cutoff_hz, 20.0, nyquist);
     }
 
     pub fn setResonance(self: *StateVariableFilter, q: f32) void {
         if (!std.math.isFinite(q)) return;
-        self.resonance = std.math.clamp(q, 0.5, 20.0);
+        self.resonance = fmath.clamp(q, 0.5, 20.0);
     }
 
     pub fn setFilterType(self: *StateVariableFilter, ft: FilterType) void {
@@ -94,8 +95,8 @@ pub const StateVariableFilter = struct {
 
     inline fn updateCoefficients(self: *StateVariableFilter, active_cutoff: f32) void {
         const sr = if (self.sample_rate >= 1.0) self.sample_rate else 44100.0;
-        const clamped_fc = std.math.clamp(active_cutoff, 20.0, sr * 0.49);
-        const clamped_q = std.math.clamp(self.resonance, 0.5, 20.0);
+        const clamped_fc = fmath.clamp(active_cutoff, 20.0, sr * 0.49);
+        const clamped_q = fmath.clamp(self.resonance, 0.5, 20.0);
 
         if (clamped_fc == self.cached_cutoff and clamped_q == self.cached_resonance) {
             return;

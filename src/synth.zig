@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmath = @import("fmath.zig");
 pub const osc = @import("oscillator.zig");
 pub const filter = @import("filter.zig");
 pub const envelope = @import("envelope.zig");
@@ -271,7 +272,7 @@ pub const PatchConfig = struct {
 
 pub inline fn centsToRatio(cents: f32) f32 {
     if (!std.math.isFinite(cents)) return 1.0;
-    const clamped = std.math.clamp(cents, -4800.0, 4800.0);
+    const clamped = fmath.clamp(cents, -4800.0, 4800.0);
     return std.math.pow(f32, 2.0, clamped / 1200.0);
 }
 
@@ -365,9 +366,9 @@ pub const Synth = struct {
         self.osc2.setWaveform(patch.osc2_waveform);
         self.osc1.setPulseWidth(patch.pulse_width);
         self.osc2.setPulseWidth(patch.pulse_width);
-        self.osc_mix = std.math.clamp(patch.osc_mix, 0.0, 1.0);
+        self.osc_mix = fmath.clamp(patch.osc_mix, 0.0, 1.0);
         self.osc2_detune_ratio = patch.detuneRatio();
-        self.fm_depth = std.math.clamp(patch.fm_depth, 0.0, 10.0);
+        self.fm_depth = fmath.clamp(patch.fm_depth, 0.0, 10.0);
 
         self.svf.setFilterType(patch.filter_type);
         self.svf.setCutoff(patch.filter_cutoff);
@@ -384,9 +385,9 @@ pub const Synth = struct {
         self.lfo.setRate(patch.lfo_rate_hz);
         self.lfo.setDepth(patch.lfo_depth);
 
-        self.drive = std.math.clamp(patch.drive, 0.5, 8.0);
-        self.glide_sec = std.math.clamp(patch.glide_sec, 0.0, 2.0);
-        self.master_volume = std.math.clamp(patch.master_volume, 0.0, 1.0);
+        self.drive = fmath.clamp(patch.drive, 0.5, 8.0);
+        self.glide_sec = fmath.clamp(patch.glide_sec, 0.0, 2.0);
+        self.master_volume = fmath.clamp(patch.master_volume, 0.0, 1.0);
 
         self.delay.setDelayMs(patch.delay_ms);
         self.delay.setFeedback(patch.delay_feedback);
@@ -432,11 +433,11 @@ pub const Synth = struct {
             centsToRatio(self.pitch_bend_semitones * 100.0)
         else
             1.0;
-        const mix = std.math.clamp(self.osc_mix, 0.0, 1.0);
+        const mix = fmath.clamp(self.osc_mix, 0.0, 1.0);
         const osc1_gain = 1.0 - mix;
         const osc2_gain = mix;
-        const drive = std.math.clamp(self.drive, 0.5, 8.0);
-        const vol = std.math.clamp(self.master_volume, 0.0, 1.0);
+        const drive = fmath.clamp(self.drive, 0.5, 8.0);
+        const vol = fmath.clamp(self.master_volume, 0.0, 1.0);
 
         for (out_frames) |*sample| {
             // Exponential portamento / glide
@@ -459,7 +460,7 @@ pub const Synth = struct {
 
             const pw_mod: f32 = if (self.lfo.target == .pulse_width) lfo_val * 0.4 else 0.0;
             const fm_mod_depth: f32 = if (self.lfo.target == .fm_depth)
-                @max(0.0, self.fm_depth * (1.0 + lfo_val))
+                fmath.max(0.0, self.fm_depth * (1.0 + lfo_val))
             else
                 self.fm_depth;
 
@@ -472,7 +473,7 @@ pub const Synth = struct {
             // Modulate filter cutoff without overwriting svf.cutoff base value
             const f_env = self.filter_env.nextSample();
             const cutoff_lfo: f32 = if (self.lfo.target == .filter_cutoff)
-                lfo_val * @max(self.svf.cutoff * 0.8, 1200.0)
+                lfo_val * fmath.max(self.svf.cutoff * 0.8, 1200.0)
             else
                 0.0;
             const current_cutoff = self.svf.cutoff + (f_env * self.filter_env_amount) + cutoff_lfo;
@@ -480,7 +481,7 @@ pub const Synth = struct {
 
             const a_env = self.amp_env.nextSample();
             const tremolo_gain: f32 = if (self.lfo.target == .amplitude)
-                std.math.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5)
+                fmath.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5)
             else
                 1.0;
 

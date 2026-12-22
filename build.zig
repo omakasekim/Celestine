@@ -16,16 +16,30 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(exe);
 
     // Freestanding WebAssembly artifact
-    const wasm_target = b.resolveTargetQuery(.{
+    const wasm_optimize = b.option(
+        std.builtin.OptimizeMode,
+        "wasm-optimize",
+        "Optimization mode of celestine.wasm: debug, safe, fast or small (default small)",
+    ) orelse std.builtin.OptimizeMode.ReleaseSmall;
+    const wasm_simd = b.option(
+        bool,
+        "wasm-simd",
+        "Let LLVM use WebAssembly SIMD128 in celestine.wasm (default false)",
+    ) orelse false;
+    var wasm_query: std.Target.Query = .{
         .cpu_arch = .wasm32,
         .os_tag = .freestanding,
-    });
+    };
+    if (wasm_simd) wasm_query.cpu_features_add = std.Target.wasm.featureSet(&.{.simd128});
+    const wasm_target = b.resolveTargetQuery(wasm_query);
     const wasm = b.addExecutable(.{
         .name = "celestine",
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/wasm.zig"),
             .target = wasm_target,
-            .optimize = .ReleaseSmall,
+            .optimize = wasm_optimize,
+            // ReleaseFast would otherwise ship ~750 KB of debug info.
+            .strip = wasm_optimize != std.builtin.OptimizeMode.Debug,
         }),
     });
     wasm.entry = .disabled;

@@ -2,7 +2,7 @@
 
 오디오 DSP 모듈러 신시사이저 및 오실로스코프 (Audio DSP Modular Synthesizer & Oscilloscope)
 
-고정밀 비트 단위 오디오 DSP 모듈러 신시사이저 엔진 및 1024포인트 실시간 FFT 스펙트럼 분석기로, 네이티브 바이너리와 약 31 KB(ReleaseSmall) 크기의 독립형 WebAssembly 아티팩트(`-target wasm32-freestanding`)로 컴파일되는 Zig 기반 시스템입니다.
+고정밀 비트 단위 오디오 DSP 모듈러 신시사이저 엔진 및 1024포인트 실시간 FFT 스펙트럼 분석기로, 네이티브 바이너리와 약 32 KB(ReleaseSmall) 크기의 독립형 WebAssembly 아티팩트(`-target wasm32-freestanding`)로 컴파일되는 Zig 기반 시스템입니다.
 
 [English Documentation](README.md) • [Interactive WebAssembly Demo](https://omakasekim.github.io/celestine/)
 
@@ -13,6 +13,11 @@
 - 모듈러 변조: 듀얼 오퍼레이터 주파수 변조(FM) 및 가산 합성 라우팅, ADSR 진폭 및 필터 컷오프 엔벨로프를 지원합니다.
 - 실시간 FFT 분석기: 인플레이스 Radix-2 Cooley-Tukey 1024포인트 FFT와 Hann 윈도우를 결합하여 HTML5 Canvas 오실로스코프를 위한 512 크기 스펙트럼 빈을 추출합니다.
 - 런타임 제로 할당: 가비지 컬렉션이나 힙 할당 없이 고정 스택 및 호출자가 제공한 링 버퍼 내에서 렌더 루프가 완전히 실행됩니다.
+
+## 0.4.0 변경 사항
+
+- WASM 렌더링 약 1.5배 향상, 출력은 비트 단위로 동일. wasm32에서는 f32 `@min`/`@max`/`std.math.clamp`가 compiler_rt `fminf`/`fmaxf` 호출로 컴파일되어(WebAssembly의 min/max는 NaN을 전파함) 렌더 시간의 약 28%를 차지했습니다. `src/fmath.zig`가 같은 규칙을 wasm32에서 인라인으로 수행하고 다른 타깃에서는 내장 함수를 그대로 쓰므로 네이티브는 변하지 않습니다. Node 8보이스: 337-412 -> 226-260 ns/샘플. 필터의 `@tan`은 그대로입니다.
+- 빌드 옵션 `-Dwasm-optimize=small|fast|safe|debug`(기본 `small`)와 `-Dwasm-simd=true`(SIMD128). ReleaseFast + SIMD128은 179-227 ns/샘플(43 KB).
 
 ## 0.3.0 변경 사항
 

@@ -2,7 +2,7 @@
 
 Audio DSP Modular Synthesizer & Oscilloscope
 
-A high-precision, bit-exact audio DSP modular synthesizer engine and 1024-point real-time FFT spectrum analyzer compiled to native binaries and a freestanding WebAssembly artifact of about 31 KB (ReleaseSmall) (`-target wasm32-freestanding`), written in Zig.
+A high-precision, bit-exact audio DSP modular synthesizer engine and 1024-point real-time FFT spectrum analyzer compiled to native binaries and a freestanding WebAssembly artifact of about 32 KB (ReleaseSmall) (`-target wasm32-freestanding`), written in Zig.
 
 ## Architecture
 
@@ -11,6 +11,25 @@ A high-precision, bit-exact audio DSP modular synthesizer engine and 1024-point 
 - Modular Modulation: Dual-operator Frequency Modulation (FM) and additive routing with ADSR amplitude and filter cutoff envelopes.
 - Real-Time FFT Analyzer: In-place Radix-2 Cooley-Tukey 1024-point FFT with Hann windowing extracts 512 magnitude spectrum bins for HTML5 Canvas oscilloscopes.
 - Zero Runtime Allocation: Render loop operates entirely within fixed stack and caller-provided ring buffers without garbage collection or heap allocation.
+
+## 0.4.0: Faster WebAssembly
+
+WebAssembly's `f32.min`/`f32.max` return NaN when an operand is NaN, while Zig's `@min`/`@max` return the other operand, so on wasm32 every `@min`, `@max` and `std.math.clamp` on the per-sample paths compiled to a call into compiler_rt's `fminf`/`fmaxf`; a profile in Node put about 28% of render time in `fmaxf` alone. `src/fmath.zig` inlines the same rules on wasm32 (a NaN operand loses, -0.0 orders below +0.0) and is the plain builtin elsewhere, so native code is unchanged and WASM output is bit-identical. The filter's per-sample `@tan` is untouched.
+
+The WASM build also takes two options: `-Dwasm-optimize=` (`small` by default, or `fast`, `safe`, `debug`; non-debug builds are stripped) and `-Dwasm-simd=true` to let LLVM use SIMD128.
+
+Node 26, Apple M-series, 8 voices, 1024-frame blocks, CPU time, three interleaved rounds (the machine was loaded, so absolute numbers are noisy). Every build renders the same SHA-256 over all six presets, poly and mono, with parameter changes and releases:
+
+| Build | Size | 0.3.0 | 0.4.0 |
+|---|---|---|---|
+| ReleaseSmall (default) | 31-32 KB | 337-412 ns/sample | 226-260 ns/sample |
+| ReleaseFast | 43 KB stripped | 288-363 ns/sample | 202-251 ns/sample |
+| ReleaseFast + SIMD128 | 43 KB stripped | 297-359 ns/sample | 179-227 ns/sample |
+
+```bash
+zig build                                            # zig-out/bin/celestine.wasm, ReleaseSmall
+zig build -Dwasm-optimize=fast -Dwasm-simd=true      # fastest; needs a SIMD128-capable runtime
+```
 
 ## 0.3.0: Faster Polyphonic Rendering
 
@@ -24,7 +43,7 @@ A high-precision, bit-exact audio DSP modular synthesizer engine and 1024-point 
 | 4 | 96.7 ns/sample | 82.4 ns/sample |
 | 1 | 27.7 ns/sample | 27.6 ns/sample |
 
-The WebAssembly build (ReleaseSmall, run in Node) renders at the same speed as before (about 270 ns/sample with 8 voices), so the gain is native only for now.
+The WebAssembly build (ReleaseSmall, run in Node) rendered at the same speed as before in 0.3.0 (about 270 ns/sample with 8 voices); 0.4.0 speeds it up (see above).
 
 ## 0.2.0 Additions
 

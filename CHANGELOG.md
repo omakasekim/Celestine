@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.0 - 2026-12-22
+
+### Changed
+- WASM rendering about 1.5x faster with bit-identical output. On wasm32, `@min`, `@max` and `std.math.clamp` on f32 compiled to calls into compiler_rt `fminf`/`fmaxf` (WebAssembly's own min/max propagate NaN, Zig's do not); about 28% of render time was in `fmaxf`. The new `src/fmath.zig` inlines the compiler_rt rules on wasm32 and is the builtin on other targets, so native output and speed are unchanged. 8 voices in Node: 337-412 -> 226-260 ns/sample (ReleaseSmall, 31 -> 32 KB). The filter's `@tan` is unchanged.
+
+### Added
+- Build options `-Dwasm-optimize=small|fast|safe|debug` (default `small`, as before) and `-Dwasm-simd=true` (SIMD128). Non-debug WASM builds are stripped, so ReleaseFast is 43 KB instead of about 770 KB. ReleaseFast + SIMD128: 179-227 ns/sample with the same output hash.
+- Test that the inline wasm32 min/max rules equal compiler_rt `fminf`/`fmaxf` bit for bit (NaN, signed zeros, infinities, subnormals, random bit patterns).
+- CI builds the ReleaseFast + SIMD128 WASM variant.
+
 ## [0.3.0] - 2026-12-22
 
 ### Changed

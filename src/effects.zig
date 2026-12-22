@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmath = @import("fmath.zig");
 
 pub const DELAY_BUFFER_SIZE: usize = 4096;
 const DELAY_MASK: usize = DELAY_BUFFER_SIZE - 1;
@@ -59,35 +60,35 @@ pub const ChorusDelay = struct {
     pub fn setDelayMs(self: *ChorusDelay, ms: f32) void {
         if (!std.math.isFinite(ms)) return;
         const max_ms = self.maxDelayMs();
-        self.delay_ms = std.math.clamp(ms, 0.5, max_ms);
+        self.delay_ms = fmath.clamp(ms, 0.5, max_ms);
     }
 
     pub fn setFeedback(self: *ChorusDelay, fb: f32) void {
         if (!std.math.isFinite(fb)) return;
-        self.feedback = std.math.clamp(fb, 0.0, 0.9);
+        self.feedback = fmath.clamp(fb, 0.0, 0.9);
     }
 
     pub fn setWetMix(self: *ChorusDelay, mix: f32) void {
         if (!std.math.isFinite(mix)) return;
-        self.wet_mix = std.math.clamp(mix, 0.0, 1.0);
+        self.wet_mix = fmath.clamp(mix, 0.0, 1.0);
     }
 
     pub fn setDamping(self: *ChorusDelay, damp: f32) void {
         if (!std.math.isFinite(damp)) return;
-        self.damping = std.math.clamp(damp, 0.0, 0.95);
+        self.damping = fmath.clamp(damp, 0.0, 0.95);
     }
 
     pub fn setChorusMod(self: *ChorusDelay, rate_hz: f32, depth_ms: f32) void {
         if (std.math.isFinite(rate_hz)) {
-            self.mod_rate_hz = std.math.clamp(rate_hz, 0.05, 10.0);
+            self.mod_rate_hz = fmath.clamp(rate_hz, 0.05, 10.0);
         }
         if (std.math.isFinite(depth_ms)) {
-            self.mod_depth_ms = std.math.clamp(depth_ms, 0.0, 10.0);
+            self.mod_depth_ms = fmath.clamp(depth_ms, 0.0, 10.0);
         }
     }
 
     inline fn readFractional(self: *const ChorusDelay, delay_samples: f32) f32 {
-        const clamped = std.math.clamp(delay_samples, 1.0, @as(f32, @floatFromInt(DELAY_BUFFER_SIZE - 2)));
+        const clamped = fmath.clamp(delay_samples, 1.0, @as(f32, @floatFromInt(DELAY_BUFFER_SIZE - 2)));
         const int_delay: usize = @intFromFloat(@floor(clamped));
         const frac = clamped - @floor(clamped);
 
@@ -113,7 +114,7 @@ pub const ChorusDelay = struct {
             if (self.mod_phase >= 1.0) self.mod_phase -= 1.0;
         }
 
-        const total_ms = std.math.clamp(self.delay_ms + mod_ms, 0.5, self.maxDelayMs());
+        const total_ms = fmath.clamp(self.delay_ms + mod_ms, 0.5, self.maxDelayMs());
         const delay_samples = (total_ms * sr) / 1000.0;
         const delayed = self.readFractional(delay_samples);
 

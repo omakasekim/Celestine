@@ -21,4 +21,5 @@ jobs:
           version: 0.17.1
       - run: zig build test
       - run: zig build -Doptimize=ReleaseSmall
+      - run: zig build -Dwasm-optimize=fast -Dwasm-simd=true
       - run: python3 .github/scripts/repo_guard.py .

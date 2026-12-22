@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmath = @import("fmath.zig");
 
 pub const LfoWaveform = enum(u32) {
     sine = 0,
@@ -65,12 +66,12 @@ pub const Lfo = struct {
 
     pub fn setRate(self: *Lfo, hz: f32) void {
         if (!std.math.isFinite(hz)) return;
-        self.rate_hz = std.math.clamp(hz, 0.05, 50.0);
+        self.rate_hz = fmath.clamp(hz, 0.05, 50.0);
     }
 
     pub fn setDepth(self: *Lfo, depth: f32) void {
         if (!std.math.isFinite(depth)) return;
-        self.depth = std.math.clamp(depth, 0.0, 1.0);
+        self.depth = fmath.clamp(depth, 0.0, 1.0);
     }
 
     pub fn setWaveform(self: *Lfo, wf: LfoWaveform) void {

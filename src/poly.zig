@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmath = @import("fmath.zig");
 pub const osc = @import("oscillator.zig");
 pub const filter = @import("filter.zig");
 pub const envelope = @import("envelope.zig");
@@ -62,7 +63,7 @@ pub const Voice = struct {
     pub fn trigger(self: *Voice, midi_note: u8, velocity: f32, age: u64, patch: synth_mod.PatchConfig, allow_glide: bool) void {
         const freq = synth_mod.midiNoteToFreq(midi_note);
         self.midi_note = midi_note;
-        self.velocity = std.math.clamp(if (std.math.isFinite(velocity)) velocity else 0.8, 0.0, 1.0);
+        self.velocity = fmath.clamp(if (std.math.isFinite(velocity)) velocity else 0.8, 0.0, 1.0);
         self.held = true;
         self.sustained = false;
         self.age = age;
@@ -178,7 +179,7 @@ pub const PolySynth = struct {
 
     pub fn setMasterVolume(self: *PolySynth, vol: f32) void {
         if (!std.math.isFinite(vol)) return;
-        self.patch.master_volume = std.math.clamp(vol, 0.0, 1.0);
+        self.patch.master_volume = fmath.clamp(vol, 0.0, 1.0);
     }
 
     pub fn setOsc1Waveform(self: *PolySynth, wf: osc.Waveform) void {
@@ -193,17 +194,17 @@ pub const PolySynth = struct {
 
     pub fn setOscMix(self: *PolySynth, mix: f32) void {
         if (!std.math.isFinite(mix)) return;
-        self.patch.osc_mix = std.math.clamp(mix, 0.0, 1.0);
+        self.patch.osc_mix = fmath.clamp(mix, 0.0, 1.0);
     }
 
     pub fn setOsc2DetuneCents(self: *PolySynth, cents: f32) void {
         if (!std.math.isFinite(cents)) return;
-        self.patch.osc2_detune_cents = std.math.clamp(cents, -2400.0, 2400.0);
+        self.patch.osc2_detune_cents = fmath.clamp(cents, -2400.0, 2400.0);
     }
 
     pub fn setPulseWidth(self: *PolySynth, pw: f32) void {
         if (!std.math.isFinite(pw)) return;
-        const clamped = std.math.clamp(pw, 0.02, 0.98);
+        const clamped = fmath.clamp(pw, 0.02, 0.98);
         self.patch.pulse_width = clamped;
         for (&self.voices) |*v| {
             v.osc1.setPulseWidth(clamped);
@@ -213,20 +214,20 @@ pub const PolySynth = struct {
 
     pub fn setFmDepth(self: *PolySynth, depth: f32) void {
         if (!std.math.isFinite(depth)) return;
-        self.patch.fm_depth = std.math.clamp(depth, 0.0, 10.0);
+        self.patch.fm_depth = fmath.clamp(depth, 0.0, 10.0);
     }
 
     pub fn setFilterCutoff(self: *PolySynth, hz: f32) void {
         if (!std.math.isFinite(hz)) return;
         const nyquist = self.sample_rate * 0.49;
-        const clamped = std.math.clamp(hz, 20.0, nyquist);
+        const clamped = fmath.clamp(hz, 20.0, nyquist);
         self.patch.filter_cutoff = clamped;
         for (&self.voices) |*v| v.svf.setCutoff(clamped);
     }
 
     pub fn setFilterResonance(self: *PolySynth, q: f32) void {
         if (!std.math.isFinite(q)) return;
-        const clamped = std.math.clamp(q, 0.5, 20.0);
+        const clamped = fmath.clamp(q, 0.5, 20.0);
         self.patch.filter_resonance = clamped;
         for (&self.voices) |*v| v.svf.setResonance(clamped);
     }
@@ -238,24 +239,24 @@ pub const PolySynth = struct {
 
     pub fn setFilterEnvAmount(self: *PolySynth, amount: f32) void {
         if (!std.math.isFinite(amount)) return;
-        self.patch.filter_env_amount = std.math.clamp(amount, -10000.0, 15000.0);
+        self.patch.filter_env_amount = fmath.clamp(amount, -10000.0, 15000.0);
     }
 
     pub fn setAmpAdsr(self: *PolySynth, attack: f32, decay: f32, sustain: f32, release: f32) void {
-        if (std.math.isFinite(attack)) self.patch.amp_attack = std.math.clamp(attack, 0.001, 5.0);
-        if (std.math.isFinite(decay)) self.patch.amp_decay = std.math.clamp(decay, 0.001, 5.0);
-        if (std.math.isFinite(sustain)) self.patch.amp_sustain = std.math.clamp(sustain, 0.0, 1.0);
-        if (std.math.isFinite(release)) self.patch.amp_release = std.math.clamp(release, 0.001, 10.0);
+        if (std.math.isFinite(attack)) self.patch.amp_attack = fmath.clamp(attack, 0.001, 5.0);
+        if (std.math.isFinite(decay)) self.patch.amp_decay = fmath.clamp(decay, 0.001, 5.0);
+        if (std.math.isFinite(sustain)) self.patch.amp_sustain = fmath.clamp(sustain, 0.0, 1.0);
+        if (std.math.isFinite(release)) self.patch.amp_release = fmath.clamp(release, 0.001, 10.0);
         for (&self.voices) |*v| {
             v.amp_env.setParameters(self.patch.amp_attack, self.patch.amp_decay, self.patch.amp_sustain, self.patch.amp_release);
         }
     }
 
     pub fn setFilterAdsr(self: *PolySynth, attack: f32, decay: f32, sustain: f32, release: f32) void {
-        if (std.math.isFinite(attack)) self.patch.filter_attack = std.math.clamp(attack, 0.001, 5.0);
-        if (std.math.isFinite(decay)) self.patch.filter_decay = std.math.clamp(decay, 0.001, 5.0);
-        if (std.math.isFinite(sustain)) self.patch.filter_sustain = std.math.clamp(sustain, 0.0, 1.0);
-        if (std.math.isFinite(release)) self.patch.filter_release = std.math.clamp(release, 0.001, 10.0);
+        if (std.math.isFinite(attack)) self.patch.filter_attack = fmath.clamp(attack, 0.001, 5.0);
+        if (std.math.isFinite(decay)) self.patch.filter_decay = fmath.clamp(decay, 0.001, 5.0);
+        if (std.math.isFinite(sustain)) self.patch.filter_sustain = fmath.clamp(sustain, 0.0, 1.0);
+        if (std.math.isFinite(release)) self.patch.filter_release = fmath.clamp(release, 0.001, 10.0);
         for (&self.voices) |*v| {
             v.filter_env.setParameters(self.patch.filter_attack, self.patch.filter_decay, self.patch.filter_sustain, self.patch.filter_release);
         }
@@ -271,17 +272,17 @@ pub const PolySynth = struct {
 
     pub fn setDrive(self: *PolySynth, drive: f32) void {
         if (!std.math.isFinite(drive)) return;
-        self.patch.drive = std.math.clamp(drive, 0.5, 8.0);
+        self.patch.drive = fmath.clamp(drive, 0.5, 8.0);
     }
 
     pub fn setGlide(self: *PolySynth, sec: f32) void {
         if (!std.math.isFinite(sec)) return;
-        self.patch.glide_sec = std.math.clamp(sec, 0.0, 2.0);
+        self.patch.glide_sec = fmath.clamp(sec, 0.0, 2.0);
     }
 
     pub fn setPitchBend(self: *PolySynth, semitones: f32) void {
         if (!std.math.isFinite(semitones)) return;
-        self.pitch_bend_semitones = std.math.clamp(semitones, -12.0, 12.0);
+        self.pitch_bend_semitones = fmath.clamp(semitones, -12.0, 12.0);
     }
 
     pub fn setSustainPedal(self: *PolySynth, down: bool) void {
@@ -390,11 +391,11 @@ pub const PolySynth = struct {
         else
             1.0;
         const detune_ratio = self.patch.detuneRatio();
-        const mix = std.math.clamp(self.patch.osc_mix, 0.0, 1.0);
+        const mix = fmath.clamp(self.patch.osc_mix, 0.0, 1.0);
         const osc1_gain = 1.0 - mix;
         const osc2_gain = mix;
-        const drive = std.math.clamp(self.patch.drive, 0.5, 8.0);
-        const vol = std.math.clamp(self.patch.master_volume, 0.0, 1.0);
+        const drive = fmath.clamp(self.patch.drive, 0.5, 8.0);
+        const vol = fmath.clamp(self.patch.master_volume, 0.0, 1.0);
         const voice_headroom: f32 = if (self.poly_mode) 0.55 else 1.0;
 
         // Voice-major block processing: the shared LFO modulation is computed for a
@@ -422,15 +423,15 @@ pub const PolySynth = struct {
                     1.0;
                 pw_mod[i] = if (self.lfo.target == .pulse_width) lfo_val * 0.4 else 0.0;
                 fm_mod_depth[i] = if (self.lfo.target == .fm_depth)
-                    @max(0.0, self.patch.fm_depth * (1.0 + lfo_val))
+                    fmath.max(0.0, self.patch.fm_depth * (1.0 + lfo_val))
                 else
                     self.patch.fm_depth;
                 cutoff_lfo[i] = if (self.lfo.target == .filter_cutoff)
-                    lfo_val * @max(self.patch.filter_cutoff * 0.8, 1200.0)
+                    lfo_val * fmath.max(self.patch.filter_cutoff * 0.8, 1200.0)
                 else
                     0.0;
                 tremolo_gain[i] = if (self.lfo.target == .amplitude)
-                    std.math.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5)
+                    fmath.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5)
                 else
                     1.0;
             }
@@ -600,17 +601,17 @@ fn renderReference(self: *PolySynth, out_frames: []f32) void {
     const glide_coef: f32 = if (self.patch.glide_sec > 0.0005) @exp(-1.0 / (self.patch.glide_sec * sr)) else 0.0;
     const bend_ratio = if (self.pitch_bend_semitones != 0.0) synth_mod.centsToRatio(self.pitch_bend_semitones * 100.0) else 1.0;
     const detune_ratio = self.patch.detuneRatio();
-    const mix = std.math.clamp(self.patch.osc_mix, 0.0, 1.0);
-    const drive = std.math.clamp(self.patch.drive, 0.5, 8.0);
-    const vol = std.math.clamp(self.patch.master_volume, 0.0, 1.0);
+    const mix = fmath.clamp(self.patch.osc_mix, 0.0, 1.0);
+    const drive = fmath.clamp(self.patch.drive, 0.5, 8.0);
+    const vol = fmath.clamp(self.patch.master_volume, 0.0, 1.0);
     const voice_headroom: f32 = if (self.poly_mode) 0.55 else 1.0;
     for (out_frames) |*sample| {
         const lfo_val = self.lfo.nextSample();
         const pitch_lfo_ratio: f32 = if (self.lfo.target == .pitch and lfo_val != 0.0) synth_mod.centsToRatio(lfo_val * 200.0) else 1.0;
         const pw_mod: f32 = if (self.lfo.target == .pulse_width) lfo_val * 0.4 else 0.0;
-        const fm_mod_depth: f32 = if (self.lfo.target == .fm_depth) @max(0.0, self.patch.fm_depth * (1.0 + lfo_val)) else self.patch.fm_depth;
-        const cutoff_lfo: f32 = if (self.lfo.target == .filter_cutoff) lfo_val * @max(self.patch.filter_cutoff * 0.8, 1200.0) else 0.0;
-        const tremolo_gain: f32 = if (self.lfo.target == .amplitude) std.math.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5) else 1.0;
+        const fm_mod_depth: f32 = if (self.lfo.target == .fm_depth) fmath.max(0.0, self.patch.fm_depth * (1.0 + lfo_val)) else self.patch.fm_depth;
+        const cutoff_lfo: f32 = if (self.lfo.target == .filter_cutoff) lfo_val * fmath.max(self.patch.filter_cutoff * 0.8, 1200.0) else 0.0;
+        const tremolo_gain: f32 = if (self.lfo.target == .amplitude) fmath.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5) else 1.0;
         var bus: f32 = 0.0;
         for (&self.voices) |*v| {
             if (!v.isActive()) continue;

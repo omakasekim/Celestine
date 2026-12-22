@@ -10,7 +10,7 @@ pub const poly = @import("poly.zig");
 pub const wav = @import("wav.zig");
 pub const wasm = @import("wasm.zig");
 
-const VERSION = "0.3.0";
+const VERSION = "0.4.0";
 
 pub fn main(init: std.process.Init) !void {
     var out_buf: [4096]u8 = undefined;
@@ -645,6 +645,7 @@ test "CLI MIDI chord parser" {
 
 test {
     _ = @import("oscillator.zig");
+    _ = @import("fmath.zig");
     _ = @import("filter.zig");
     _ = @import("envelope.zig");
     _ = @import("lfo.zig");

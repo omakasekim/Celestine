@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmath = @import("fmath.zig");
 
 pub const Waveform = enum(u32) {
     sine = 0,
@@ -42,7 +43,7 @@ pub const Oscillator = struct {
     pub fn setFrequency(self: *Oscillator, freq: f32) void {
         if (!std.math.isFinite(freq)) return;
         const max_freq = self.sample_rate * 0.49;
-        self.frequency = std.math.clamp(freq, 0.0, max_freq);
+        self.frequency = fmath.clamp(freq, 0.0, max_freq);
     }
 
     pub fn setWaveform(self: *Oscillator, wf: Waveform) void {
@@ -51,7 +52,7 @@ pub const Oscillator = struct {
 
     pub fn setPulseWidth(self: *Oscillator, pw: f32) void {
         if (!std.math.isFinite(pw)) return;
-        self.pulse_width = std.math.clamp(pw, 0.02, 0.98);
+        self.pulse_width = fmath.clamp(pw, 0.02, 0.98);
     }
 
     pub fn resetPhase(self: *Oscillator) void {
@@ -101,7 +102,7 @@ pub const Oscillator = struct {
 
     pub fn nextSampleWithPwm(self: *Oscillator, phase_mod: f32, pw_mod: f32) f32 {
         const sr = if (self.sample_rate >= 1.0) self.sample_rate else 44100.0;
-        const dt = std.math.clamp(self.frequency / sr, 0.0, 0.49);
+        const dt = fmath.clamp(self.frequency / sr, 0.0, 0.49);
         const safe_mod = if (std.math.isFinite(phase_mod)) phase_mod else 0.0;
         const mod_phase = wrapPhase(self.phase + safe_mod);
 
@@ -117,7 +118,7 @@ pub const Oscillator = struct {
             },
             .square => {
                 const safe_pw_mod = if (std.math.isFinite(pw_mod)) pw_mod else 0.0;
-                const pw = std.math.clamp(self.pulse_width + safe_pw_mod, 0.02, 0.98);
+                const pw = fmath.clamp(self.pulse_width + safe_pw_mod, 0.02, 0.98);
                 const naive: f32 = if (mod_phase < pw) 1.0 else -1.0;
                 const shift_phase = wrapPhase(mod_phase + (1.0 - pw));
                 // Subtract DC offset (zero when pw == 0.5) to prevent PWM DC drift

@@ -1,4 +1,5 @@
 const std = @import("std");
+const fmath = @import("fmath.zig");
 
 pub const AdsrState = enum {
     idle,
@@ -64,25 +65,25 @@ pub const Adsr = struct {
 
     pub fn setParameters(self: *Adsr, attack_sec: f32, decay_sec: f32, sustain: f32, release_sec: f32) void {
         const sr = if (self.sample_rate >= 1.0) self.sample_rate else 44100.0;
-        const safe_a = if (std.math.isFinite(attack_sec)) @max(0.0, attack_sec) else self.attack_sec;
-        const safe_d = if (std.math.isFinite(decay_sec)) @max(0.0, decay_sec) else self.decay_sec;
-        const safe_s = if (std.math.isFinite(sustain)) std.math.clamp(sustain, 0.0, 1.0) else self.sustain_level;
-        const safe_r = if (std.math.isFinite(release_sec)) @max(0.0, release_sec) else self.release_sec;
+        const safe_a = if (std.math.isFinite(attack_sec)) fmath.max(0.0, attack_sec) else self.attack_sec;
+        const safe_d = if (std.math.isFinite(decay_sec)) fmath.max(0.0, decay_sec) else self.decay_sec;
+        const safe_s = if (std.math.isFinite(sustain)) fmath.clamp(sustain, 0.0, 1.0) else self.sustain_level;
+        const safe_r = if (std.math.isFinite(release_sec)) fmath.max(0.0, release_sec) else self.release_sec;
 
         self.attack_sec = safe_a;
         self.decay_sec = safe_d;
         self.sustain_level = safe_s;
         self.release_sec = safe_r;
 
-        const a_samples = @max(1.0, safe_a * sr);
-        const d_samples = @max(1.0, safe_d * sr);
-        const r_samples = @max(1.0, safe_r * sr);
+        const a_samples = fmath.max(1.0, safe_a * sr);
+        const d_samples = fmath.max(1.0, safe_d * sr);
+        const r_samples = fmath.max(1.0, safe_r * sr);
         self.release_samples = r_samples;
 
         self.attack_rate = 1.0 / a_samples;
         self.decay_rate = (1.0 - safe_s) / d_samples;
         // Guard against zero release_rate when sustain == 0.0
-        const nominal_release_start = @max(safe_s, 1.0e-3);
+        const nominal_release_start = fmath.max(safe_s, 1.0e-3);
         self.release_rate = nominal_release_start / r_samples;
 
         // Precompute analog RC exponential coefficients
@@ -126,7 +127,7 @@ pub const Adsr = struct {
     }
 
     pub fn gateOn(self: *Adsr, vel: f32) void {
-        const safe_vel = if (std.math.isFinite(vel)) std.math.clamp(vel, 0.0, 1.0) else 1.0;
+        const safe_vel = if (std.math.isFinite(vel)) fmath.clamp(vel, 0.0, 1.0) else 1.0;
         self.velocity = safe_vel;
         self.state = .attack;
     }
@@ -139,8 +140,8 @@ pub const Adsr = struct {
         self.state = .release;
         // Scale linear release slope from actual current_value so release duration is
         // accurate from any stage (attack, decay, or sustain) and never stalls at 0.
-        const r_samples = @max(1.0, self.release_samples);
-        self.release_rate = @max(self.current_value, 1.0e-4) / r_samples;
+        const r_samples = fmath.max(1.0, self.release_samples);
+        self.release_rate = fmath.max(self.current_value, 1.0e-4) / r_samples;
     }
 
     pub fn nextSample(self: *Adsr) f32 {
