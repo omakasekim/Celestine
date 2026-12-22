@@ -8,6 +8,8 @@ pub const effects = @import("effects.zig");
 pub const synth_mod = @import("synth.zig");
 
 pub const MAX_VOICES: usize = 8;
+/// Frames processed per voice-major block in `PolySynth.render`.
+const render_block: usize = 128;
 
 pub const Voice = struct {
     osc1: osc.Oscillator,
@@ -395,60 +397,82 @@ pub const PolySynth = struct {
         const vol = std.math.clamp(self.patch.master_volume, 0.0, 1.0);
         const voice_headroom: f32 = if (self.poly_mode) 0.55 else 1.0;
 
-        for (out_frames) |*sample| {
-            const lfo_val = self.lfo.nextSample();
-            const pitch_lfo_ratio: f32 = if (self.lfo.target == .pitch and lfo_val != 0.0)
-                synth_mod.centsToRatio(lfo_val * 200.0)
-            else
-                1.0;
-            const pw_mod: f32 = if (self.lfo.target == .pulse_width) lfo_val * 0.4 else 0.0;
-            const fm_mod_depth: f32 = if (self.lfo.target == .fm_depth)
-                @max(0.0, self.patch.fm_depth * (1.0 + lfo_val))
-            else
-                self.patch.fm_depth;
-            const cutoff_lfo: f32 = if (self.lfo.target == .filter_cutoff)
-                lfo_val * @max(self.patch.filter_cutoff * 0.8, 1200.0)
-            else
-                0.0;
-            const tremolo_gain: f32 = if (self.lfo.target == .amplitude)
-                std.math.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5)
-            else
-                1.0;
+        // Voice-major block processing: the shared LFO modulation is computed for a
+        // block first, then each voice runs over the whole block with its state in
+        // registers, accumulating into `bus` in voice order. Every sample sees the
+        // same operations in the same order as a sample-by-sample loop, so the
+        // output is bit-identical; only the loop nesting changes.
+        var frame: usize = 0;
+        while (frame < out_frames.len) {
+            const n = @min(render_block, out_frames.len - frame);
+            const block = out_frames[frame..][0..n];
 
-            var bus: f32 = 0.0;
-            for (&self.voices) |*v| {
-                if (!v.isActive()) continue;
+            var pitch_lfo_ratio: [render_block]f32 = undefined;
+            var pw_mod: [render_block]f32 = undefined;
+            var fm_mod_depth: [render_block]f32 = undefined;
+            var cutoff_lfo: [render_block]f32 = undefined;
+            var tremolo_gain: [render_block]f32 = undefined;
+            var bus: [render_block]f32 = @splat(0.0);
 
-                if (glide_coef > 0.0) {
-                    v.current_freq = v.target_freq + ((v.current_freq - v.target_freq) * glide_coef);
-                } else {
-                    v.current_freq = v.target_freq;
-                }
-
-                const eff_freq = v.current_freq * bend_ratio * pitch_lfo_ratio;
-                v.osc1.setFrequency(eff_freq);
-                v.osc2.setFrequency(eff_freq * detune_ratio);
-
-                const osc2_s = v.osc2.nextSampleWithPwm(0.0, pw_mod);
-                const osc1_s = v.osc1.nextSampleWithPwm(osc2_s * fm_mod_depth, pw_mod);
-                const raw = (osc1_s * osc1_gain) + (osc2_s * osc2_gain);
-                const driven = if (drive > 1.001) synth_mod.softClip(raw * drive) else raw;
-
-                const f_env = v.filter_env.nextSample();
-                const mod_cutoff = v.svf.cutoff + (f_env * self.patch.filter_env_amount) + cutoff_lfo;
-                const filtered = v.svf.processModulated(driven, mod_cutoff);
-                const a_env = v.amp_env.nextSample();
-
-                bus += filtered * a_env;
+            for (0..n) |i| {
+                const lfo_val = self.lfo.nextSample();
+                pitch_lfo_ratio[i] = if (self.lfo.target == .pitch and lfo_val != 0.0)
+                    synth_mod.centsToRatio(lfo_val * 200.0)
+                else
+                    1.0;
+                pw_mod[i] = if (self.lfo.target == .pulse_width) lfo_val * 0.4 else 0.0;
+                fm_mod_depth[i] = if (self.lfo.target == .fm_depth)
+                    @max(0.0, self.patch.fm_depth * (1.0 + lfo_val))
+                else
+                    self.patch.fm_depth;
+                cutoff_lfo[i] = if (self.lfo.target == .filter_cutoff)
+                    lfo_val * @max(self.patch.filter_cutoff * 0.8, 1200.0)
+                else
+                    0.0;
+                tremolo_gain[i] = if (self.lfo.target == .amplitude)
+                    std.math.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5)
+                else
+                    1.0;
             }
 
-            const dry_bus = bus * voice_headroom * tremolo_gain;
-            const effected = self.delay.process(dry_bus);
-            const out_val = synth_mod.softClip(effected * vol);
+            for (&self.voices) |*v| {
+                for (0..n) |i| {
+                    if (!v.isActive()) break;
 
-            sample.* = out_val;
-            self.ring_buffer[self.ring_idx] = out_val;
-            self.ring_idx = (self.ring_idx + 1) % fft.FFT_SIZE;
+                    if (glide_coef > 0.0) {
+                        v.current_freq = v.target_freq + ((v.current_freq - v.target_freq) * glide_coef);
+                    } else {
+                        v.current_freq = v.target_freq;
+                    }
+
+                    const eff_freq = v.current_freq * bend_ratio * pitch_lfo_ratio[i];
+                    v.osc1.setFrequency(eff_freq);
+                    v.osc2.setFrequency(eff_freq * detune_ratio);
+
+                    const osc2_s = v.osc2.nextSampleWithPwm(0.0, pw_mod[i]);
+                    const osc1_s = v.osc1.nextSampleWithPwm(osc2_s * fm_mod_depth[i], pw_mod[i]);
+                    const raw = (osc1_s * osc1_gain) + (osc2_s * osc2_gain);
+                    const driven = if (drive > 1.001) synth_mod.softClip(raw * drive) else raw;
+
+                    const f_env = v.filter_env.nextSample();
+                    const mod_cutoff = v.svf.cutoff + (f_env * self.patch.filter_env_amount) + cutoff_lfo[i];
+                    const filtered = v.svf.processModulated(driven, mod_cutoff);
+                    const a_env = v.amp_env.nextSample();
+
+                    bus[i] += filtered * a_env;
+                }
+            }
+
+            for (block, 0..) |*sample, i| {
+                const dry_bus = bus[i] * voice_headroom * tremolo_gain[i];
+                const effected = self.delay.process(dry_bus);
+                const out_val = synth_mod.softClip(effected * vol);
+
+                sample.* = out_val;
+                self.ring_buffer[self.ring_idx] = out_val;
+                self.ring_idx = (self.ring_idx + 1) % fft.FFT_SIZE;
+            }
+            frame += n;
         }
     }
 
@@ -567,4 +591,92 @@ test "PolySynth sustain pedal holds released notes until lifted" {
     ps.setSustainPedal(false);
     for (0..6) |_| ps.render(&buf);
     try std.testing.expectEqual(@as(usize, 0), ps.activeVoiceCount());
+}
+
+/// The 0.2.0 sample-by-sample render loop, kept as a reference for the
+/// voice-major block renderer.
+fn renderReference(self: *PolySynth, out_frames: []f32) void {
+    const sr = if (self.sample_rate >= 1.0) self.sample_rate else 44100.0;
+    const glide_coef: f32 = if (self.patch.glide_sec > 0.0005) @exp(-1.0 / (self.patch.glide_sec * sr)) else 0.0;
+    const bend_ratio = if (self.pitch_bend_semitones != 0.0) synth_mod.centsToRatio(self.pitch_bend_semitones * 100.0) else 1.0;
+    const detune_ratio = self.patch.detuneRatio();
+    const mix = std.math.clamp(self.patch.osc_mix, 0.0, 1.0);
+    const drive = std.math.clamp(self.patch.drive, 0.5, 8.0);
+    const vol = std.math.clamp(self.patch.master_volume, 0.0, 1.0);
+    const voice_headroom: f32 = if (self.poly_mode) 0.55 else 1.0;
+    for (out_frames) |*sample| {
+        const lfo_val = self.lfo.nextSample();
+        const pitch_lfo_ratio: f32 = if (self.lfo.target == .pitch and lfo_val != 0.0) synth_mod.centsToRatio(lfo_val * 200.0) else 1.0;
+        const pw_mod: f32 = if (self.lfo.target == .pulse_width) lfo_val * 0.4 else 0.0;
+        const fm_mod_depth: f32 = if (self.lfo.target == .fm_depth) @max(0.0, self.patch.fm_depth * (1.0 + lfo_val)) else self.patch.fm_depth;
+        const cutoff_lfo: f32 = if (self.lfo.target == .filter_cutoff) lfo_val * @max(self.patch.filter_cutoff * 0.8, 1200.0) else 0.0;
+        const tremolo_gain: f32 = if (self.lfo.target == .amplitude) std.math.clamp(1.0 + (lfo_val * 0.5), 0.0, 1.5) else 1.0;
+        var bus: f32 = 0.0;
+        for (&self.voices) |*v| {
+            if (!v.isActive()) continue;
+            v.current_freq = if (glide_coef > 0.0) v.target_freq + ((v.current_freq - v.target_freq) * glide_coef) else v.target_freq;
+            const eff_freq = v.current_freq * bend_ratio * pitch_lfo_ratio;
+            v.osc1.setFrequency(eff_freq);
+            v.osc2.setFrequency(eff_freq * detune_ratio);
+            const osc2_s = v.osc2.nextSampleWithPwm(0.0, pw_mod);
+            const osc1_s = v.osc1.nextSampleWithPwm(osc2_s * fm_mod_depth, pw_mod);
+            const raw = (osc1_s * (1.0 - mix)) + (osc2_s * mix);
+            const driven = if (drive > 1.001) synth_mod.softClip(raw * drive) else raw;
+            const f_env = v.filter_env.nextSample();
+            const mod_cutoff = v.svf.cutoff + (f_env * self.patch.filter_env_amount) + cutoff_lfo;
+            const filtered = v.svf.processModulated(driven, mod_cutoff);
+            bus += filtered * v.amp_env.nextSample();
+        }
+        const out_val = synth_mod.softClip(self.delay.process(bus * voice_headroom * tremolo_gain) * vol);
+        sample.* = out_val;
+        self.ring_buffer[self.ring_idx] = out_val;
+        self.ring_idx = (self.ring_idx + 1) % fft.FFT_SIZE;
+    }
+}
+
+test "voice-major block render is bit-identical to the sample-by-sample loop" {
+    const presets = [_]synth_mod.PresetId{ .init_saw, .warm_pad, .acid_bass, .fm_bell, .pluck_lead, .ambient_chord };
+    // Odd lengths cross block boundaries; short releases make voices go idle mid-block.
+    const lengths = [_]usize{ 1, 63, 64, 65, 129, 1000, 4096 };
+    var a_buf: [4096]f32 = undefined;
+    var b_buf: [4096]f32 = undefined;
+    for (presets) |preset| {
+        const a = try std.testing.allocator.create(PolySynth);
+        defer std.testing.allocator.destroy(a);
+        const b = try std.testing.allocator.create(PolySynth);
+        defer std.testing.allocator.destroy(b);
+        a.initInPlace(44100.0);
+        a.loadPreset(preset);
+        a.setAmpAdsr(0.002, 0.01, 0.6, 0.004);
+        a.setPitchBend(0.7);
+        b.* = a.*;
+        var step: usize = 0;
+        for (0..6) |round| {
+            for (lengths) |len| {
+                switch (step % 5) {
+                    0 => {
+                        a.noteOn(@intCast(48 + (step * 7) % 36), 0.9);
+                        b.noteOn(@intCast(48 + (step * 7) % 36), 0.9);
+                    },
+                    1 => {
+                        a.noteOff(@intCast(48 + ((step - 1) * 7) % 36));
+                        b.noteOff(@intCast(48 + ((step - 1) * 7) % 36));
+                    },
+                    2 => if (round % 2 == 0) {
+                        a.allNotesOff();
+                        b.allNotesOff();
+                    },
+                    else => {},
+                }
+                step += 1;
+                a.render(a_buf[0..len]);
+                renderReference(b, b_buf[0..len]);
+                for (a_buf[0..len], b_buf[0..len]) |x, y| {
+                    try std.testing.expectEqual(@as(u32, @bitCast(y)), @as(u32, @bitCast(x)));
+                }
+            }
+        }
+        try std.testing.expectEqual(b.ring_idx, a.ring_idx);
+        try std.testing.expectEqualSlices(f32, &b.ring_buffer, &a.ring_buffer);
+    }
 }

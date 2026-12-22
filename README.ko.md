@@ -2,7 +2,7 @@
 
 오디오 DSP 모듈러 신시사이저 및 오실로스코프 (Audio DSP Modular Synthesizer & Oscilloscope)
 
-고정밀 비트 단위 오디오 DSP 모듈러 신시사이저 엔진 및 1024포인트 실시간 FFT 스펙트럼 분석기로, 네이티브 바이너리와 12 KB 크기의 독립형 WebAssembly 아티팩트(`-target wasm32-freestanding`)로 컴파일되는 Zig 기반 시스템입니다.
+고정밀 비트 단위 오디오 DSP 모듈러 신시사이저 엔진 및 1024포인트 실시간 FFT 스펙트럼 분석기로, 네이티브 바이너리와 약 31 KB(ReleaseSmall) 크기의 독립형 WebAssembly 아티팩트(`-target wasm32-freestanding`)로 컴파일되는 Zig 기반 시스템입니다.
 
 [English Documentation](README.md) • [Interactive WebAssembly Demo](https://omakasekim.github.io/celestine/)
 
@@ -13,6 +13,11 @@
 - 모듈러 변조: 듀얼 오퍼레이터 주파수 변조(FM) 및 가산 합성 라우팅, ADSR 진폭 및 필터 컷오프 엔벨로프를 지원합니다.
 - 실시간 FFT 분석기: 인플레이스 Radix-2 Cooley-Tukey 1024포인트 FFT와 Hann 윈도우를 결합하여 HTML5 Canvas 오실로스코프를 위한 512 크기 스펙트럼 빈을 추출합니다.
 - 런타임 제로 할당: 가비지 컬렉션이나 힙 할당 없이 고정 스택 및 호출자가 제공한 링 버퍼 내에서 렌더 루프가 완전히 실행됩니다.
+
+## 0.3.0 변경 사항
+
+- `PolySynth.render`가 128프레임 단위의 보이스 우선(voice-major) 블록으로 렌더링합니다. 블록의 LFO 변조를 먼저 계산한 뒤 각 보이스가 블록 전체를 처리하고, 보이스 순서대로 버스에 더합니다. 각 샘플의 부동소수점 연산과 순서는 이전과 같아 출력이 비트 단위로 동일합니다.
+- `celestine bench` 측정(ReleaseFast, Apple M 시리즈, `warm_pad`, 중앙값): 8보이스 211.6에서 149.2 ns/sample(1.42배), 4보이스 96.7에서 82.4 ns/sample. 1보이스와 WebAssembly 빌드의 속도는 그대로입니다.
 
 ## WebAssembly 내보낸 API
 

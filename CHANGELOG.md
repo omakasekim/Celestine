@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-22
+
+### Changed
+- `PolySynth.render` processes voice-major blocks of 128 frames (shared LFO modulation per block, then each voice over the block, summed into the bus in voice order) instead of looping over voices inside every sample. Output is bit-identical. `celestine bench --voices 8` (ReleaseFast, Apple M-series) went from 211.6 to 149.2 ns/sample, `--voices 4` from 96.7 to 82.4 ns/sample; one voice and the WebAssembly build are unchanged in speed.
+- README: the WebAssembly artifact is about 31 KB (ReleaseSmall), not 12 KB; it grew with the 0.2.0 features.
+
+### Added
+- Test that compares the block renderer sample-for-sample (bitwise) with the previous loop across all presets, block-crossing lengths, note-ons and releases that end mid-block (30 tests).
+
 ## [0.2.0] - 2026-11-20
 
 ### Added

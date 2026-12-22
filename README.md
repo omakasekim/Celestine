@@ -2,7 +2,7 @@
 
 Audio DSP Modular Synthesizer & Oscilloscope
 
-A high-precision, bit-exact audio DSP modular synthesizer engine and 1024-point real-time FFT spectrum analyzer compiled to native binaries and a 12 KB freestanding WebAssembly artifact (`-target wasm32-freestanding`), written in Zig.
+A high-precision, bit-exact audio DSP modular synthesizer engine and 1024-point real-time FFT spectrum analyzer compiled to native binaries and a freestanding WebAssembly artifact of about 31 KB (ReleaseSmall) (`-target wasm32-freestanding`), written in Zig.
 
 ## Architecture
 
@@ -11,6 +11,20 @@ A high-precision, bit-exact audio DSP modular synthesizer engine and 1024-point 
 - Modular Modulation: Dual-operator Frequency Modulation (FM) and additive routing with ADSR amplitude and filter cutoff envelopes.
 - Real-Time FFT Analyzer: In-place Radix-2 Cooley-Tukey 1024-point FFT with Hann windowing extracts 512 magnitude spectrum bins for HTML5 Canvas oscilloscopes.
 - Zero Runtime Allocation: Render loop operates entirely within fixed stack and caller-provided ring buffers without garbage collection or heap allocation.
+
+## 0.3.0: Faster Polyphonic Rendering
+
+`PolySynth.render` now works in voice-major blocks of 128 frames: the shared LFO modulation for the block is computed first, then each active voice runs over the whole block and adds into a block bus in voice order. Each sample goes through the same floating-point operations in the same order as before, so the output is bit-identical (a test compares every sample against the 0.2.0 loop for all six presets, with notes starting and releasing mid-block), and rendered WAV files are byte-for-byte unchanged.
+
+`celestine bench` (ReleaseFast, Apple M-series, `warm_pad`, 2,000,000 frames, median of six interleaved runs):
+
+| Voices | 0.2.0 | 0.3.0 |
+|---|---|---|
+| 8 | 211.6 ns/sample | 149.2 ns/sample (1.42x) |
+| 4 | 96.7 ns/sample | 82.4 ns/sample |
+| 1 | 27.7 ns/sample | 27.6 ns/sample |
+
+The WebAssembly build (ReleaseSmall, run in Node) renders at the same speed as before (about 270 ns/sample with 8 voices), so the gain is native only for now.
 
 ## 0.2.0 Additions
 
