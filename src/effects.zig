@@ -1,11 +1,15 @@
 const std = @import("std");
 const fmath = @import("fmath.zig");
 
-pub const DELAY_BUFFER_SIZE: usize = 4096;
+/// 85 ms at 192 kHz and 371 ms at 44.1 kHz: every preset delay fits at every
+/// sample rate the CLI accepts.
+pub const DELAY_BUFFER_SIZE: usize = 16384;
+/// At or below this wet mix the effect is bypassed.
+const BYPASS_MIX: f32 = 0.0001;
 const DELAY_MASK: usize = DELAY_BUFFER_SIZE - 1;
 
 /// Zero-allocation fractional feedback delay & modulated chorus processor.
-/// Operates entirely on a fixed 4096-sample circular line (16 KB) with one-pole
+/// Operates entirely on a fixed 16384-sample circular line (64 KB) with one-pole
 /// feedback damping for analog-style warmth and guaranteed BIBO stability.
 pub const ChorusDelay = struct {
     sample_rate: f32 = 44100.0,
@@ -70,7 +74,13 @@ pub const ChorusDelay = struct {
 
     pub fn setWetMix(self: *ChorusDelay, mix: f32) void {
         if (!std.math.isFinite(mix)) return;
-        self.wet_mix = fmath.clamp(mix, 0.0, 1.0);
+        const next = fmath.clamp(mix, 0.0, 1.0);
+        if (self.wet_mix <= BYPASS_MIX and next > BYPASS_MIX) {
+            // The line is not fed while bypassed, so what it holds is old audio.
+            @memset(&self.buffer, 0.0);
+            self.lp_state = 0.0;
+        }
+        self.wet_mix = next;
     }
 
     pub fn setDamping(self: *ChorusDelay, damp: f32) void {
@@ -102,7 +112,7 @@ pub const ChorusDelay = struct {
 
     pub fn process(self: *ChorusDelay, input: f32) f32 {
         const safe_in = if (std.math.isFinite(input)) input else 0.0;
-        if (self.wet_mix <= 0.0001) {
+        if (self.wet_mix <= BYPASS_MIX) {
             return safe_in;
         }
 
@@ -111,7 +121,7 @@ pub const ChorusDelay = struct {
         if (self.mod_depth_ms > 0.0) {
             mod_ms = @sin(2.0 * std.math.pi * self.mod_phase) * self.mod_depth_ms;
             self.mod_phase += self.mod_rate_hz / sr;
-            if (self.mod_phase >= 1.0) self.mod_phase -= 1.0;
+            if (self.mod_phase >= 1.0) self.mod_phase -= @floor(self.mod_phase);
         }
 
         const total_ms = fmath.clamp(self.delay_ms + mod_ms, 0.5, self.maxDelayMs());
@@ -170,5 +180,29 @@ test "ChorusDelay bypasses cleanly when wet_mix is zero and stays bounded with c
         const y = fx.process(x);
         try std.testing.expect(std.math.isFinite(y));
         try std.testing.expect(@abs(y) < 10.0);
+    }
+}
+
+test "turning the wet mix off and on again does not replay old audio" {
+    var fx = ChorusDelay.init(44100.0);
+    fx.setDelayMs(20.0);
+    fx.setWetMix(0.5);
+    for (0..4096) |_| _ = fx.process(0.9);
+    fx.setWetMix(0.0);
+    for (0..44100) |_| _ = fx.process(0.0);
+    fx.setWetMix(0.5);
+    for (0..4096) |_| try std.testing.expectEqual(@as(f32, 0.0), fx.process(0.0));
+}
+
+test "every preset delay fits the line at every supported sample rate" {
+    const synth = @import("synth.zig");
+    for ([_]f32{ 8000.0, 44100.0, 48000.0, 96000.0, 192000.0 }) |sr| {
+        var fx = ChorusDelay.init(sr);
+        for (0..6) |id| {
+            const p = synth.PatchConfig.fromPreset(synth.PresetId.fromU32(@intCast(id)));
+            fx.setDelayMs(p.delay_ms);
+            try std.testing.expectEqual(p.delay_ms, fx.delay_ms);
+            try std.testing.expect(p.delay_ms + p.chorus_depth_ms <= fx.maxDelayMs());
+        }
     }
 }

@@ -24,6 +24,11 @@ inline fn safeEnumIndex(val: f32, max_inclusive: u32) u32 {
     return @intFromFloat(std.math.clamp(val, 0.0, max_f));
 }
 
+/// JavaScript can pass any 32-bit number; notes above 127 become 127.
+inline fn clampNote(midi_note: u32) u8 {
+    return @intCast(@min(midi_note, 127));
+}
+
 pub export fn celestine_init(sample_rate: f32) void {
     global_synth.initInPlace(sample_rate);
     // Default to mono voice behavior for 100% backward compatibility with legacy note_on/note_off callers;
@@ -34,9 +39,9 @@ pub export fn celestine_init(sample_rate: f32) void {
     initialized = true;
 }
 
-pub export fn celestine_note_on(midi_note: u8, velocity: f32) void {
+pub export fn celestine_note_on(midi_note: u32, velocity: f32) void {
     ensureInit();
-    global_synth.noteOn(midi_note, velocity);
+    global_synth.noteOn(clampNote(midi_note), velocity);
 }
 
 pub export fn celestine_note_off() void {
@@ -44,15 +49,15 @@ pub export fn celestine_note_off() void {
     global_synth.allNotesOff();
 }
 
-pub export fn celestine_poly_note_on(midi_note: u8, velocity: f32) void {
+pub export fn celestine_poly_note_on(midi_note: u32, velocity: f32) void {
     ensureInit();
     global_synth.setPolyMode(true);
-    global_synth.noteOn(midi_note, velocity);
+    global_synth.noteOn(clampNote(midi_note), velocity);
 }
 
-pub export fn celestine_poly_note_off(midi_note: u8) void {
+pub export fn celestine_poly_note_off(midi_note: u32) void {
     ensureInit();
-    global_synth.noteOff(midi_note);
+    global_synth.noteOff(clampNote(midi_note));
 }
 
 pub export fn celestine_all_notes_off() void {
@@ -79,7 +84,7 @@ pub export fn celestine_set_param(param_id: u32, value: f32) void {
         5 => global_synth.setFilterResonance(value),
         6 => global_synth.setFilterType(filter.FilterType.fromU32(safeEnumIndex(value, 5))),
 
-        // Extended modular synth parameter IDs 7..31
+        // Extended modular synth parameter IDs 7..35
         7 => global_synth.setOscMix(value),
         8 => global_synth.setOsc2DetuneCents(value),
         9 => global_synth.setPulseWidth(value),
@@ -105,6 +110,10 @@ pub export fn celestine_set_param(param_id: u32, value: f32) void {
         29 => global_synth.setEnvCurve(envelope.EnvelopeCurve.fromU32(safeEnumIndex(value, 1))),
         30 => global_synth.analyzer.setWindow(fft.WindowType.fromU32(safeEnumIndex(value, 3))),
         31 => global_synth.setPitchBend(value),
+        32 => global_synth.setSustainPedal(value >= 0.5),
+        33 => global_synth.delay.setChorusMod(value, global_synth.delay.mod_depth_ms),
+        34 => global_synth.delay.setChorusMod(global_synth.delay.mod_rate_hz, value),
+        35 => global_synth.delay.setDamping(value),
         else => {},
     }
 }
@@ -212,4 +221,31 @@ test "WASM exports backward compatibility and adversarial parameter safety" {
         _ = celestine_render(2048);
     }
     try std.testing.expectEqual(@as(u32, 0), celestine_get_active_voices());
+}
+
+test "out-of-range notes and the pedal, chorus and damping parameters" {
+    celestine_init(44100.0);
+    celestine_set_param(24, 0.5); // glide: a non-finite pitch would stick
+    celestine_note_on(4_000_000_000, 0.9);
+    _ = celestine_render(64);
+    celestine_note_on(69, 0.9);
+    _ = celestine_render(64);
+    try std.testing.expect(std.math.isFinite(global_synth.voices[0].current_freq));
+
+    celestine_init(44100.0);
+    celestine_set_param(32, 1.0);
+    celestine_poly_note_on(60, 0.9);
+    celestine_poly_note_off(60);
+    for (0..20) |_| _ = celestine_render(2048);
+    try std.testing.expectEqual(@as(u32, 1), celestine_get_active_voices());
+    celestine_set_param(32, 0.0);
+    for (0..20) |_| _ = celestine_render(2048);
+    try std.testing.expectEqual(@as(u32, 0), celestine_get_active_voices());
+
+    celestine_set_param(33, 2.0);
+    celestine_set_param(34, 3.0);
+    celestine_set_param(35, 0.6);
+    try std.testing.expectEqual(@as(f32, 2.0), global_synth.delay.mod_rate_hz);
+    try std.testing.expectEqual(@as(f32, 3.0), global_synth.delay.mod_depth_ms);
+    try std.testing.expectEqual(@as(f32, 0.6), global_synth.delay.damping);
 }

@@ -32,6 +32,12 @@ pub fn encodeSamplePcm16(sample: f32) i16 {
     return @intFromFloat(@round(scaled));
 }
 
+/// Most frames whose sizes still fit the 32-bit fields of a RIFF header.
+pub fn maxFrames(num_channels: u16, format: WavFormat) u32 {
+    return (std.math.maxInt(u32) - 36) / (@as(u32, @max(num_channels, 1)) * format.bytesPerSample());
+}
+
+/// `num_frames` must not exceed `maxFrames`.
 pub fn writeHeader(
     out: *[HEADER_SIZE]u8,
     sample_rate: u32,
@@ -63,6 +69,7 @@ pub fn writeHeader(
 }
 
 pub fn encodePcm16(allocator: std.mem.Allocator, samples: []const f32, sample_rate: u32) ![]u8 {
+    if (samples.len > maxFrames(1, .pcm16)) return error.TooManyFrames;
     const num_frames: u32 = @intCast(samples.len);
     const total_bytes = HEADER_SIZE + (samples.len * 2);
     const buf = try allocator.alloc(u8, total_bytes);
@@ -90,6 +97,7 @@ pub const StreamWriter = struct {
         total_frames: u32,
         format: WavFormat,
     ) !StreamWriter {
+        if (total_frames > maxFrames(1, format)) return error.TooManyFrames;
         const file = try std.Io.Dir.cwd().createFile(io, path, .{});
         errdefer file.close(io);
 
@@ -174,4 +182,13 @@ test "WAV float32 header fields" {
     try std.testing.expectEqual(@as(u16, 32), std.mem.readInt(u16, header[34..36], .little));
     try std.testing.expectEqual(@as(u32, 4000), std.mem.readInt(u32, header[40..44], .little));
     try std.testing.expectEqual(@as(u32, 4036), std.mem.readInt(u32, header[4..8], .little));
+}
+
+test "a WAV longer than its 32-bit header can describe is refused before the file is touched" {
+    try std.testing.expectEqual(@as(u32, 2147483629), maxFrames(1, .pcm16));
+    try std.testing.expectError(error.TooManyFrames, StreamWriter.create(std.testing.io, "must-not-exist.wav", 44100, std.math.maxInt(u32), .float32));
+    try std.testing.expectError(error.FileNotFound, std.Io.Dir.cwd().access(std.testing.io, "must-not-exist.wav", .{}));
+    var header: [HEADER_SIZE]u8 = undefined;
+    writeHeader(&header, 192000, 1, maxFrames(1, .float32), .float32);
+    try std.testing.expectEqual(@as(u32, 4294967256), std.mem.readInt(u32, header[40..44], .little));
 }

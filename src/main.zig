@@ -14,10 +14,52 @@ const VERSION = "0.4.0";
 
 pub fn main(init: std.process.Init) !void {
     var out_buf: [4096]u8 = undefined;
-    var stdout_writer = std.Io.File.stdout().writer(init.io, &out_buf);
+    var stdout_writer = std.Io.File.stdout().writerStreaming(init.io, &out_buf);
     const out = &stdout_writer.interface;
-    defer out.flush() catch {};
 
+    run(init, out) catch |err| fail(init.io, 1, "{t}", .{stdout_writer.err orelse err});
+    out.flush() catch |err| fail(init.io, 1, "cannot write output: {t}", .{stdout_writer.err orelse err});
+}
+
+/// Prints one line to stderr and exits: 2 for a bad command line, 1 for a failed operation.
+fn fail(io: std.Io, code: u8, comptime fmt: []const u8, params: anytype) noreturn {
+    var buf: [1024]u8 = undefined;
+    var stderr_writer = std.Io.File.stderr().writerStreaming(io, &buf);
+    stderr_writer.interface.print("celestine: " ++ fmt ++ "\n", params) catch {};
+    stderr_writer.interface.flush() catch {};
+    std.process.exit(code);
+}
+
+/// The value after an option; a missing one is an error, not a silent default.
+fn valueOf(io: std.Io, args: *std.process.Args.Iterator, option: []const u8) []const u8 {
+    return args.next() orelse fail(io, 2, "{s} needs a value", .{option});
+}
+
+fn intOption(comptime T: type, io: std.Io, args: *std.process.Args.Iterator, option: []const u8, min: T, max: T) T {
+    const text = valueOf(io, args, option);
+    const n = std.fmt.parseInt(T, text, 10) catch fail(io, 2, "{s}: '{s}' is not a whole number from {d} to {d}", .{ option, text, min, max });
+    if (n < min or n > max) fail(io, 2, "{s}: '{s}' is not a whole number from {d} to {d}", .{ option, text, min, max });
+    return n;
+}
+
+fn presetOption(io: std.Io, args: *std.process.Args.Iterator) synth.PresetId {
+    const text = valueOf(io, args, "--preset");
+    return synth.PresetId.fromName(text) orelse fail(io, 2, "unknown preset '{s}' (see 'celestine presets')", .{text});
+}
+
+/// Highest frequency the oscillators produce; `Oscillator.setFrequency` clamps to it.
+fn maxFrequency(sample_rate: u32) f32 {
+    return @as(f32, @floatFromInt(sample_rate)) * 0.49;
+}
+
+fn requireNoteInRange(io: std.Io, note: u8, sample_rate: u32) void {
+    const freq = synth.midiNoteToFreq(note);
+    if (freq > maxFrequency(sample_rate)) {
+        fail(io, 2, "note {d} ({d:.1} Hz) is above the {d:.0} Hz that a sample rate of {d} Hz can carry", .{ note, freq, maxFrequency(sample_rate), sample_rate });
+    }
+}
+
+fn run(init: std.process.Init, out: *std.Io.Writer) !void {
     var args = init.minimal.args.iterate();
     _ = args.next(); // skip program name
 
@@ -47,7 +89,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     if (std.mem.eql(u8, cmd, "analyze")) {
-        try runAnalyzeCmd(out, &args);
+        try runAnalyzeCmd(init.io, out, &args);
         return;
     }
 
@@ -59,14 +101,14 @@ pub fn main(init: std.process.Init) !void {
     if (std.mem.eql(u8, cmd, "presets")) {
         var json_mode = false;
         while (args.next()) |arg| {
-            if (std.mem.eql(u8, arg, "--json")) json_mode = true;
+            if (!std.mem.eql(u8, arg, "--json")) fail(init.io, 2, "presets: unknown argument '{s}'", .{arg});
+            json_mode = true;
         }
         try runPresetsCmd(out, json_mode);
         return;
     }
 
-    try out.print("Unknown command: {s}\n\n", .{cmd});
-    try printUsage(out);
+    fail(init.io, 2, "unknown command '{s}' (see 'celestine --help')", .{cmd});
 }
 
 fn printUsage(out: *std.Io.Writer) !void {
@@ -128,15 +170,16 @@ fn parseWindowName(str: []const u8) ?fft.WindowType {
     return null;
 }
 
-pub fn parseMidiNotesList(csv: []const u8, out_notes: *[poly.MAX_VOICES]u8) usize {
+/// Parses "60,64,67". Every entry must be a MIDI note 0..127, and at most
+/// `MAX_VOICES` of them fit.
+pub fn parseMidiNotesList(csv: []const u8, out_notes: *[poly.MAX_VOICES]u8) error{ BadNote, TooManyNotes }!usize {
     var count: usize = 0;
     var it = std.mem.splitScalar(u8, csv, ',');
     while (it.next()) |token| {
-        if (count >= out_notes.len) break;
-        const trimmed = std.mem.trim(u8, token, " \t");
-        if (trimmed.len == 0) continue;
-        const parsed = std.fmt.parseInt(u8, trimmed, 10) catch continue;
-        out_notes[count] = @min(parsed, 127);
+        const note = std.fmt.parseInt(u8, std.mem.trim(u8, token, " \t"), 10) catch return error.BadNote;
+        if (note > 127) return error.BadNote;
+        if (count >= out_notes.len) return error.TooManyNotes;
+        out_notes[count] = note;
         count += 1;
     }
     return count;
@@ -144,10 +187,15 @@ pub fn parseMidiNotesList(csv: []const u8, out_notes: *[poly.MAX_VOICES]u8) usiz
 
 /// Parses a duration in seconds (fractional allowed) and clamps it to
 /// [0.05, 600] so frame counts always fit the u32 WAV header field.
-fn parseSeconds(arg: []const u8, fallback: f64) f64 {
-    const v = std.fmt.parseFloat(f64, arg) catch return fallback;
-    if (!std.math.isFinite(v)) return fallback;
+fn parseSeconds(arg: []const u8) error{BadSeconds}!f64 {
+    const v = std.fmt.parseFloat(f64, arg) catch return error.BadSeconds;
+    if (!std.math.isFinite(v) or v <= 0.0) return error.BadSeconds;
     return std.math.clamp(v, 0.05, 600.0);
+}
+
+fn secondsArgument(io: std.Io, command: []const u8, arg: []const u8) f64 {
+    if (std.mem.startsWith(u8, arg, "--")) fail(io, 2, "{s}: unknown option '{s}'", .{ command, arg });
+    return parseSeconds(arg) catch fail(io, 2, "{s}: '{s}' is not a duration in seconds", .{ command, arg });
 }
 
 fn framesFor(seconds: f64, sample_rate: u32) usize {
@@ -155,13 +203,71 @@ fn framesFor(seconds: f64, sample_rate: u32) usize {
     return @intFromFloat(@round(seconds * sr));
 }
 
-test "parseSeconds accepts fractions and clamps hostile input" {
-    try std.testing.expectEqual(@as(f64, 0.25), parseSeconds("0.25", 1.0));
-    try std.testing.expectEqual(@as(f64, 600.0), parseSeconds("1e12", 1.0));
-    try std.testing.expectEqual(@as(f64, 0.05), parseSeconds("-3", 1.0));
-    try std.testing.expectEqual(@as(f64, 1.0), parseSeconds("nan", 1.0));
-    try std.testing.expectEqual(@as(f64, 2.0), parseSeconds("abc", 2.0));
+test "parseSeconds accepts fractions, clamps the range and rejects the rest" {
+    try std.testing.expectEqual(@as(f64, 0.25), try parseSeconds("0.25"));
+    try std.testing.expectEqual(@as(f64, 600.0), try parseSeconds("1e12"));
+    try std.testing.expectEqual(@as(f64, 0.05), try parseSeconds("0.001"));
+    for ([_][]const u8{ "-3", "0", "nan", "inf", "abc", "", "1s" }) |bad| {
+        try std.testing.expectError(error.BadSeconds, parseSeconds(bad));
+    }
     try std.testing.expectEqual(@as(usize, 11025), framesFor(0.25, 44100));
+}
+
+const RenderStats = struct {
+    peak_amp: f32,
+    rms: f32,
+    /// Spectrum of the last 1024 samples before the notes are released.
+    sustain: fft.SpectralMetrics,
+};
+
+/// Renders exactly `total_frames`, releasing the notes after three fifths of them.
+fn renderNote(engine: anytype, total_frames: usize, writer: ?*wav.StreamWriter) !RenderStats {
+    var buffer: [1024]f32 = undefined;
+    const release_frame = (total_frames * 3) / 5;
+    var stats = RenderStats{ .peak_amp = 0.0, .rms = 0.0, .sustain = engine.getSpectralMetrics() };
+    var sum_sq: f64 = 0.0;
+    var pos: usize = 0;
+    while (pos < total_frames) {
+        if (pos == release_frame) {
+            stats.sustain = engine.getSpectralMetrics();
+            if (@hasDecl(@TypeOf(engine.*), "allNotesOff")) engine.allNotesOff() else engine.noteOff();
+        }
+        const end = if (pos < release_frame) release_frame else total_frames;
+        const chunk = buffer[0..@min(buffer.len, end - pos)];
+        engine.render(chunk);
+        if (writer) |w| try w.writeFrames(chunk);
+        for (chunk) |s| {
+            stats.peak_amp = @max(stats.peak_amp, @abs(s));
+            sum_sq += @as(f64, s) * @as(f64, s);
+        }
+        pos += chunk.len;
+    }
+    stats.rms = @floatCast(@sqrt(sum_sq / @as(f64, @floatFromInt(total_frames))));
+    return stats;
+}
+
+/// `renderNote` with the optional WAV file around it.
+fn renderToFile(io: std.Io, engine: anytype, total_frames: usize, sample_rate: u32, path: ?[]const u8, format: wav.WavFormat) RenderStats {
+    const p = path orelse return renderNote(engine, total_frames, null) catch unreachable; // only writing can fail
+    var writer = wav.StreamWriter.create(io, p, sample_rate, @intCast(total_frames), format) catch |err|
+        fail(io, 1, "cannot create '{s}': {t}", .{ p, err });
+    defer writer.close();
+    return renderNote(engine, total_frames, &writer) catch |err| fail(io, 1, "cannot write '{s}': {t}", .{ p, err });
+}
+
+test "render writes exactly the requested number of frames" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_]usize{ 1, 400, 1023, 22050 }) |frames| {
+        var engine = synth.Synth.init(44100.0);
+        engine.noteOn(69, 0.9);
+        var writer = wav.StreamWriter{ .io = io, .file = try tmp.dir.createFile(io, "x.raw", .{}), .format = .pcm16 };
+        const stats = renderNote(&engine, frames, &writer);
+        writer.close();
+        _ = try stats;
+        try std.testing.expectEqual(@as(u64, frames * 2), (try tmp.dir.statFile(io, "x.raw", .{})).size);
+    }
 }
 
 fn runRenderCmd(io: std.Io, out: *std.Io.Writer, args: *std.process.Args.Iterator) !void {
@@ -175,72 +281,33 @@ fn runRenderCmd(io: std.Io, out: *std.Io.Writer, args: *std.process.Args.Iterato
 
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--note")) {
-            if (args.next()) |v| {
-                const n = std.fmt.parseInt(u8, v, 10) catch 69;
-                midi_note = @min(n, 127);
-            }
+            midi_note = intOption(u8, io, args, "--note", 0, 127);
         } else if (std.mem.eql(u8, arg, "--preset")) {
-            if (args.next()) |v| {
-                preset = synth.PresetId.fromName(v) orelse .init_saw;
-            }
+            preset = presetOption(io, args);
         } else if (std.mem.eql(u8, arg, "--rate")) {
-            if (args.next()) |v| {
-                sample_rate = std.math.clamp(std.fmt.parseInt(u32, v, 10) catch 44100, 8000, 192000);
-            }
+            sample_rate = intOption(u32, io, args, "--rate", 8000, 192000);
         } else if (std.mem.eql(u8, arg, "--out")) {
-            wav_path = args.next();
+            wav_path = valueOf(io, args, "--out");
         } else if (std.mem.eql(u8, arg, "--float32")) {
             wav_format = .float32;
         } else if (std.mem.eql(u8, arg, "--json")) {
             json_mode = true;
-        } else if (!std.mem.startsWith(u8, arg, "-")) {
-            seconds = parseSeconds(arg, 1.0);
+        } else {
+            seconds = secondsArgument(io, "render", arg);
         }
     }
 
+    requireNoteInRange(io, midi_note, sample_rate);
     const sr_f: f32 = @floatFromInt(sample_rate);
     var engine = synth.Synth.init(sr_f);
     engine.loadPreset(preset);
     engine.noteOn(midi_note, 0.9);
 
-    var buffer: [1024]f32 = undefined;
-    const total_blocks = @max(@as(usize, 2), framesFor(seconds, sample_rate) / buffer.len);
-    const total_frames: u32 = @intCast(total_blocks * buffer.len);
-    const release_block = (total_blocks * 3) / 5;
-
-    var wav_writer: ?wav.StreamWriter = if (wav_path) |p|
-        try wav.StreamWriter.create(io, p, sample_rate, total_frames, wav_format)
-    else
-        null;
-    defer if (wav_writer) |*w| w.close();
-
-    var peak_amp: f32 = 0.0;
-    var sum_sq: f64 = 0.0;
-    var sustain_metrics: fft.SpectralMetrics = undefined;
-    var captured_metrics = false;
-
-    for (0..total_blocks) |blk| {
-        if (blk == release_block) {
-            // Capture FFT spectrum while voice is actively sustaining (before release tail)
-            sustain_metrics = engine.getSpectralMetrics();
-            captured_metrics = true;
-            engine.noteOff();
-        }
-        engine.render(&buffer);
-        if (wav_writer) |*w| {
-            try w.writeFrames(&buffer);
-        }
-        for (buffer) |s| {
-            const a = @abs(s);
-            if (a > peak_amp) peak_amp = a;
-            sum_sq += @as(f64, s) * @as(f64, s);
-        }
-    }
-
-    if (!captured_metrics) {
-        sustain_metrics = engine.getSpectralMetrics();
-    }
-    const overall_rms: f32 = @floatCast(@sqrt(sum_sq / @as(f64, @floatFromInt(total_frames))));
+    const total_frames = framesFor(seconds, sample_rate);
+    const stats = renderToFile(io, &engine, total_frames, sample_rate, wav_path, wav_format);
+    const sustain_metrics = stats.sustain;
+    const peak_amp = stats.peak_amp;
+    const overall_rms = stats.rms;
     const note_freq = synth.midiNoteToFreq(midi_note);
 
     if (json_mode) {
@@ -296,29 +363,27 @@ fn runChordCmd(io: std.Io, out: *std.Io.Writer, args: *std.process.Args.Iterator
 
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--notes")) {
-            if (args.next()) |csv| {
-                const parsed = parseMidiNotesList(csv, &notes);
-                if (parsed > 0) note_count = parsed;
-            }
+            const csv = valueOf(io, args, "--notes");
+            note_count = parseMidiNotesList(csv, &notes) catch |err| switch (err) {
+                error.BadNote => fail(io, 2, "--notes: '{s}' is not a comma-separated list of MIDI notes 0..127", .{csv}),
+                error.TooManyNotes => fail(io, 2, "--notes: at most {d} notes can sound at once", .{poly.MAX_VOICES}),
+            };
         } else if (std.mem.eql(u8, arg, "--preset")) {
-            if (args.next()) |v| {
-                preset = synth.PresetId.fromName(v) orelse .warm_pad;
-            }
+            preset = presetOption(io, args);
         } else if (std.mem.eql(u8, arg, "--rate")) {
-            if (args.next()) |v| {
-                sample_rate = std.math.clamp(std.fmt.parseInt(u32, v, 10) catch 44100, 8000, 192000);
-            }
+            sample_rate = intOption(u32, io, args, "--rate", 8000, 192000);
         } else if (std.mem.eql(u8, arg, "--out")) {
-            wav_path = args.next();
+            wav_path = valueOf(io, args, "--out");
         } else if (std.mem.eql(u8, arg, "--float32")) {
             wav_format = .float32;
         } else if (std.mem.eql(u8, arg, "--json")) {
             json_mode = true;
-        } else if (!std.mem.startsWith(u8, arg, "-")) {
-            seconds = parseSeconds(arg, 2.0);
+        } else {
+            seconds = secondsArgument(io, "chord", arg);
         }
     }
 
+    for (notes[0..note_count]) |n| requireNoteInRange(io, n, sample_rate);
     const sr_f: f32 = @floatFromInt(sample_rate);
     var ps = poly.PolySynth.init(sr_f);
     ps.loadPreset(preset);
@@ -327,40 +392,11 @@ fn runChordCmd(io: std.Io, out: *std.Io.Writer, args: *std.process.Args.Iterator
     }
     const peak_voices = ps.activeVoiceCount();
 
-    var buffer: [1024]f32 = undefined;
-    const total_blocks = @max(@as(usize, 2), framesFor(seconds, sample_rate) / buffer.len);
-    const total_frames: u32 = @intCast(total_blocks * buffer.len);
-    const release_block = (total_blocks * 3) / 5;
-
-    var wav_writer: ?wav.StreamWriter = if (wav_path) |p|
-        try wav.StreamWriter.create(io, p, sample_rate, total_frames, wav_format)
-    else
-        null;
-    defer if (wav_writer) |*w| w.close();
-
-    var peak_amp: f32 = 0.0;
-    var sum_sq: f64 = 0.0;
-    var sustain_metrics: fft.SpectralMetrics = undefined;
-    var captured = false;
-
-    for (0..total_blocks) |blk| {
-        if (blk == release_block) {
-            sustain_metrics = ps.getSpectralMetrics();
-            captured = true;
-            ps.allNotesOff();
-        }
-        ps.render(&buffer);
-        if (wav_writer) |*w| {
-            try w.writeFrames(&buffer);
-        }
-        for (buffer) |s| {
-            const a = @abs(s);
-            if (a > peak_amp) peak_amp = a;
-            sum_sq += @as(f64, s) * @as(f64, s);
-        }
-    }
-    if (!captured) sustain_metrics = ps.getSpectralMetrics();
-    const overall_rms: f32 = @floatCast(@sqrt(sum_sq / @as(f64, @floatFromInt(total_frames))));
+    const total_frames = framesFor(seconds, sample_rate);
+    const stats = renderToFile(io, &ps, total_frames, sample_rate, wav_path, wav_format);
+    const sustain_metrics = stats.sustain;
+    const peak_amp = stats.peak_amp;
+    const overall_rms = stats.rms;
 
     if (json_mode) {
         try out.print(
@@ -400,7 +436,7 @@ fn runChordCmd(io: std.Io, out: *std.Io.Writer, args: *std.process.Args.Iterator
     }
 }
 
-fn runAnalyzeCmd(out: *std.Io.Writer, args: *std.process.Args.Iterator) !void {
+fn runAnalyzeCmd(io: std.Io, out: *std.Io.Writer, args: *std.process.Args.Iterator) !void {
     var freq: f32 = 440.0;
     var waveform: osc.Waveform = .sine;
     var window: fft.WindowType = .hann;
@@ -409,24 +445,22 @@ fn runAnalyzeCmd(out: *std.Io.Writer, args: *std.process.Args.Iterator) !void {
 
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--freq")) {
-            if (args.next()) |v| {
-                freq = std.fmt.parseFloat(f32, v) catch 440.0;
-            }
+            const v = valueOf(io, args, "--freq");
+            freq = std.fmt.parseFloat(f32, v) catch fail(io, 2, "--freq: '{s}' is not a frequency in Hz", .{v});
         } else if (std.mem.eql(u8, arg, "--waveform")) {
-            if (args.next()) |v| {
-                waveform = parseWaveformName(v) orelse .sine;
-            }
+            const v = valueOf(io, args, "--waveform");
+            waveform = parseWaveformName(v) orelse fail(io, 2, "unknown waveform '{s}'", .{v});
         } else if (std.mem.eql(u8, arg, "--window")) {
-            if (args.next()) |v| {
-                window = parseWindowName(v) orelse .hann;
-            }
+            const v = valueOf(io, args, "--window");
+            window = parseWindowName(v) orelse fail(io, 2, "unknown window '{s}'", .{v});
         } else if (std.mem.eql(u8, arg, "--rate")) {
-            if (args.next()) |v| {
-                sample_rate = std.math.clamp(std.fmt.parseInt(u32, v, 10) catch 44100, 8000, 192000);
-            }
+            sample_rate = intOption(u32, io, args, "--rate", 8000, 192000);
         } else if (std.mem.eql(u8, arg, "--json")) {
             json_mode = true;
-        }
+        } else fail(io, 2, "analyze: unknown argument '{s}'", .{arg});
+    }
+    if (!(freq > 0.0 and freq <= maxFrequency(sample_rate))) {
+        fail(io, 2, "--freq must be above 0 and at most {d:.0} Hz at a sample rate of {d} Hz", .{ maxFrequency(sample_rate), sample_rate });
     }
 
     const sr_f: f32 = @floatFromInt(sample_rate);
@@ -492,20 +526,14 @@ fn runBenchCmd(io: std.Io, out: *std.Io.Writer, args: *std.process.Args.Iterator
 
     while (args.next()) |arg| {
         if (std.mem.eql(u8, arg, "--frames")) {
-            if (args.next()) |v| {
-                total_frames = @max(@as(usize, 1024), std.fmt.parseInt(usize, v, 10) catch 441000);
-            }
+            total_frames = intOption(usize, io, args, "--frames", 1024, 10_000_000_000);
         } else if (std.mem.eql(u8, arg, "--voices")) {
-            if (args.next()) |v| {
-                num_voices = std.math.clamp(std.fmt.parseInt(usize, v, 10) catch 4, 1, poly.MAX_VOICES);
-            }
+            num_voices = intOption(usize, io, args, "--voices", 1, poly.MAX_VOICES);
         } else if (std.mem.eql(u8, arg, "--ffts")) {
-            if (args.next()) |v| {
-                fft_iters = @max(@as(usize, 10), std.fmt.parseInt(usize, v, 10) catch 2000);
-            }
+            fft_iters = intOption(usize, io, args, "--ffts", 10, 1_000_000_000);
         } else if (std.mem.eql(u8, arg, "--json")) {
             json_mode = true;
-        }
+        } else fail(io, 2, "bench: unknown argument '{s}'", .{arg});
     }
 
     const sr: f32 = 44100.0;
@@ -634,13 +662,13 @@ fn runPresetsCmd(out: *std.Io.Writer, json_mode: bool) !void {
 
 test "CLI MIDI chord parser" {
     var notes: [poly.MAX_VOICES]u8 = undefined;
-    const count = parseMidiNotesList("60, 64, 67, 72, 200", &notes);
+    const count = try parseMidiNotesList("60, 64, 67, 72, 127", &notes);
     try std.testing.expectEqual(@as(usize, 5), count);
-    try std.testing.expectEqual(@as(u8, 60), notes[0]);
-    try std.testing.expectEqual(@as(u8, 64), notes[1]);
-    try std.testing.expectEqual(@as(u8, 67), notes[2]);
-    try std.testing.expectEqual(@as(u8, 72), notes[3]);
-    try std.testing.expectEqual(@as(u8, 127), notes[4]);
+    try std.testing.expectEqualSlices(u8, &.{ 60, 64, 67, 72, 127 }, notes[0..count]);
+    for ([_][]const u8{ "", "60,", "60,abc", "60,200", "-1", "60 64" }) |bad| {
+        try std.testing.expectError(error.BadNote, parseMidiNotesList(bad, &notes));
+    }
+    try std.testing.expectError(error.TooManyNotes, parseMidiNotesList("1,2,3,4,5,6,7,8,9", &notes));
 }
 
 test {

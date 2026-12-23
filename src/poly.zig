@@ -12,6 +12,16 @@ pub const MAX_VOICES: usize = 8;
 /// Frames processed per voice-major block in `PolySynth.render`.
 const render_block: usize = 128;
 
+/// Largest gain change per frame: full scale takes 128 frames (2.9 ms at 44.1 kHz).
+const max_gain_step: f32 = 1.0 / 128.0;
+
+inline fn slew(from: f32, to: f32) f32 {
+    if (from == to) return to;
+    const diff = to - from;
+    if (@abs(diff) <= max_gain_step) return to;
+    return if (diff > 0.0) from + max_gain_step else from - max_gain_step;
+}
+
 pub const Voice = struct {
     osc1: osc.Oscillator,
     osc2: osc.Oscillator,
@@ -107,6 +117,11 @@ pub const PolySynth = struct {
     poly_mode: bool = true,
     sustain_pedal: bool = false,
     pitch_bend_semitones: f32 = 0.0,
+    /// Gains of the last rendered frame (null before the first one). They follow
+    /// `master_volume` and the mono/poly headroom at a limited rate, so changing
+    /// either while a note sounds does not click.
+    current_volume: ?f32 = null,
+    current_headroom: f32 = 1.0,
 
     lfo: lfo_mod.Lfo = undefined,
     delay: effects.ChorusDelay = undefined,
@@ -129,6 +144,8 @@ pub const PolySynth = struct {
         self.poly_mode = true;
         self.sustain_pedal = false;
         self.pitch_bend_semitones = 0.0;
+        self.current_volume = null;
+        self.current_headroom = 1.0;
 
         for (0..MAX_VOICES) |i| {
             self.voices[i] = Voice.init(sr, self.patch);
@@ -397,6 +414,8 @@ pub const PolySynth = struct {
         const drive = fmath.clamp(self.patch.drive, 0.5, 8.0);
         const vol = fmath.clamp(self.patch.master_volume, 0.0, 1.0);
         const voice_headroom: f32 = if (self.poly_mode) 0.55 else 1.0;
+        var volume = self.current_volume orelse vol;
+        var headroom = if (self.current_volume == null) voice_headroom else self.current_headroom;
 
         // Voice-major block processing: the shared LFO modulation is computed for a
         // block first, then each voice runs over the whole block with its state in
@@ -465,9 +484,11 @@ pub const PolySynth = struct {
             }
 
             for (block, 0..) |*sample, i| {
-                const dry_bus = bus[i] * voice_headroom * tremolo_gain[i];
+                volume = slew(volume, vol);
+                headroom = slew(headroom, voice_headroom);
+                const dry_bus = bus[i] * headroom * tremolo_gain[i];
                 const effected = self.delay.process(dry_bus);
-                const out_val = synth_mod.softClip(effected * vol);
+                const out_val = synth_mod.softClip(effected * volume);
 
                 sample.* = out_val;
                 self.ring_buffer[self.ring_idx] = out_val;
@@ -475,6 +496,8 @@ pub const PolySynth = struct {
             }
             frame += n;
         }
+        self.current_volume = volume;
+        self.current_headroom = headroom;
     }
 
     pub fn getSpectrum(self: *const PolySynth, out_bins: *[fft.NUM_BINS]f32) void {
@@ -679,5 +702,27 @@ test "voice-major block render is bit-identical to the sample-by-sample loop" {
         }
         try std.testing.expectEqual(b.ring_idx, a.ring_idx);
         try std.testing.expectEqualSlices(f32, &b.ring_buffer, &a.ring_buffer);
+    }
+}
+
+test "a volume or mode change while a note sounds does not click" {
+    var ps = PolySynth.init(44100.0);
+    ps.setOsc1Waveform(.sine);
+    ps.setOscMix(0.0);
+    ps.setFilterCutoff(12000.0);
+    ps.setAmpAdsr(0.002, 0.01, 1.0, 0.5);
+    ps.setMasterVolume(1.0);
+    ps.noteOn(45, 1.0); // 110 Hz: at most 0.0157 per sample
+    var buf: [512]f32 = undefined;
+    for (0..8) |_| ps.render(&buf);
+    var prev = buf[511];
+    for (0..60) |i| {
+        if (i % 6 == 1) ps.setMasterVolume(if (i % 12 == 1) 0.2 else 1.0);
+        if (i % 6 == 4) ps.setPolyMode(i % 12 != 4);
+        ps.render(&buf);
+        for (buf) |s| {
+            try std.testing.expect(@abs(s - prev) < 0.03);
+            prev = s;
+        }
     }
 }

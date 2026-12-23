@@ -27,6 +27,10 @@ pub const Adsr = struct {
     state: AdsrState = .idle,
     current_value: f32 = 0.0,
     velocity: f32 = 1.0,
+    // Velocity ramp, so that retriggering a sounding voice does not step its level
+    target_velocity: f32 = 1.0,
+    velocity_step: f32 = 0.0,
+    velocity_ramp_left: u32 = 0,
 
     attack_rate: f32 = 0.001,
     decay_rate: f32 = 0.001,
@@ -46,6 +50,7 @@ pub const Adsr = struct {
     release_coef: f32 = 0.0,
     release_base: f32 = 0.0,
 
+    const VELOCITY_RAMP_SEC: f32 = 0.004;
     const TARGET_RATIO_ATTACK: f32 = 0.3;
     const TARGET_RATIO_DECAY_RELEASE: f32 = 0.001;
 
@@ -128,7 +133,16 @@ pub const Adsr = struct {
 
     pub fn gateOn(self: *Adsr, vel: f32) void {
         const safe_vel = if (std.math.isFinite(vel)) fmath.clamp(vel, 0.0, 1.0) else 1.0;
-        self.velocity = safe_vel;
+        self.target_velocity = safe_vel;
+        self.velocity_ramp_left = 0;
+        if (self.state == .idle or self.current_value == 0.0) {
+            self.velocity = safe_vel;
+        } else if (self.velocity != safe_vel) {
+            // Sample rates beyond the clamp only shorten the ramp.
+            const samples: u32 = @intFromFloat(@ceil(fmath.clamp(self.sample_rate * VELOCITY_RAMP_SEC, 1.0, 65536.0)));
+            self.velocity_step = (safe_vel - self.velocity) / @as(f32, @floatFromInt(samples));
+            self.velocity_ramp_left = samples;
+        }
         self.state = .attack;
     }
 
@@ -187,6 +201,10 @@ pub const Adsr = struct {
             },
         }
 
+        if (self.velocity_ramp_left > 0) {
+            self.velocity_ramp_left -= 1;
+            self.velocity = if (self.velocity_ramp_left == 0) self.target_velocity else self.velocity + self.velocity_step;
+        }
         return self.current_value * self.velocity;
     }
 };
@@ -272,4 +290,23 @@ test "ADSR exponential curve shapes attack, decay, and release" {
     }
     try std.testing.expectEqual(AdsrState.idle, adsr.state);
     try std.testing.expectEqual(@as(f32, 0.0), adsr.current_value);
+}
+
+test "retriggering with another velocity does not step the output" {
+    for ([_]EnvelopeCurve{ .linear, .exponential }) |curve| {
+        var adsr = Adsr.init(44100.0);
+        adsr.setCurve(curve);
+        adsr.setParameters(0.01, 0.05, 0.8, 0.2);
+        adsr.gateOn(1.0);
+        var prev: f32 = 0.0;
+        for (0..8000) |_| prev = adsr.nextSample();
+        try std.testing.expectApproxEqAbs(@as(f32, 0.8), prev, 1.0e-3);
+        adsr.gateOn(0.2);
+        for (0..8000) |_| {
+            const v = adsr.nextSample();
+            try std.testing.expect(@abs(v - prev) < 0.02);
+            prev = v;
+        }
+        try std.testing.expectApproxEqAbs(@as(f32, 0.16), prev, 1.0e-3);
+    }
 }

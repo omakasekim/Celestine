@@ -81,7 +81,7 @@ pub const StateVariableFilter = struct {
     pub fn setCutoff(self: *StateVariableFilter, cutoff_hz: f32) void {
         if (!std.math.isFinite(cutoff_hz)) return;
         const nyquist = self.sample_rate * 0.49;
-        self.cutoff = fmath.clamp(cutoff_hz, 20.0, nyquist);
+        self.cutoff = fmath.clamp(cutoff_hz, fmath.min(20.0, nyquist), nyquist);
     }
 
     pub fn setResonance(self: *StateVariableFilter, q: f32) void {
@@ -95,7 +95,7 @@ pub const StateVariableFilter = struct {
 
     inline fn updateCoefficients(self: *StateVariableFilter, active_cutoff: f32) void {
         const sr = if (self.sample_rate >= 1.0) self.sample_rate else 44100.0;
-        const clamped_fc = fmath.clamp(active_cutoff, 20.0, sr * 0.49);
+        const clamped_fc = fmath.clamp(active_cutoff, fmath.min(20.0, sr * 0.49), sr * 0.49);
         const clamped_q = fmath.clamp(self.resonance, 0.5, 20.0);
 
         if (clamped_fc == self.cached_cutoff and clamped_q == self.cached_resonance) {
@@ -244,4 +244,17 @@ test "TPT ZDF SVF frequency selectivity across filter modes" {
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), measureGain(.allpass, 200.0), 0.03);
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), measureGain(.allpass, 1000.0), 0.03);
     try std.testing.expectApproxEqAbs(@as(f32, 1.0), measureGain(.allpass, 6000.0), 0.03);
+}
+
+test "SVF stays stable at sample rates whose Nyquist is below 20 Hz" {
+    for ([_]f32{ 1.0, 7.0, 21.0, 30.0, 40.0 }) |sr| {
+        var svf = StateVariableFilter.init(sr);
+        svf.setCutoff(1000.0);
+        svf.setResonance(5.0);
+        for (0..4000) |i| {
+            const out = svf.process(if (i % 2 == 0) 1.0 else -0.5);
+            try std.testing.expect(std.math.isFinite(out));
+            try std.testing.expect(@abs(out) < 20.0);
+        }
+    }
 }

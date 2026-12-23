@@ -75,6 +75,8 @@ pub const FftAnalyzer = struct {
     // Precomputed bit-reversal permutation table
     bit_rev: [FFT_SIZE]u16,
     window_type: WindowType = .hann,
+    // Mean window weight; dividing by it makes a sine read its own amplitude
+    coherent_gain: f32 = 0.5,
 
     pub fn init() FftAnalyzer {
         var analyzer: FftAnalyzer = undefined;
@@ -121,6 +123,9 @@ pub const FftAnalyzer = struct {
                 .rectangular => 1.0,
             };
         }
+        var sum: f64 = 0.0;
+        for (self.hann_window) |w| sum += w;
+        self.coherent_gain = @floatCast(sum / @as(f64, FFT_SIZE));
     }
 
     fn bitReverse(x_in: usize, bits: u6) usize {
@@ -179,14 +184,17 @@ pub const FftAnalyzer = struct {
         }
     }
 
+    /// Magnitude spectrum scaled so that a bin-centred sine reads its amplitude
+    /// and a constant signal reads its value in bin 0, whatever the window.
     pub fn computeSpectrum(self: *const FftAnalyzer, samples: *const [FFT_SIZE]f32, out_bins: *[NUM_BINS]f32) void {
         var buffer: [FFT_SIZE]Complex = undefined;
         self.computeComplexFft(samples, true, &buffer);
 
-        const scale = 2.0 / @as(f32, @floatFromInt(FFT_SIZE));
+        const scale = 2.0 / (@as(f32, @floatFromInt(FFT_SIZE)) * self.coherent_gain);
         for (0..NUM_BINS) |k| {
             out_bins[k] = buffer[k].magnitude() * scale;
         }
+        out_bins[0] *= 0.5; // DC has no mirrored negative-frequency half
     }
 
     pub fn computeSpectrumDb(
@@ -428,4 +436,51 @@ test "FFT Blackman-Harris window reduces spectral leakage vs rectangular" {
 
     // Far sidelobe at bin 100 should be orders of magnitude lower with Blackman-Harris
     try std.testing.expect(bins_bh[100] < bins_rect[100] * 0.05);
+}
+
+fn testSine(samples: *[FFT_SIZE]f32, bin: f64, amplitude: f64, offset: f64) void {
+    for (samples, 0..) |*s, n| {
+        const t = @as(f64, @floatFromInt(n)) / @as(f64, FFT_SIZE);
+        s.* = @floatCast(offset + amplitude * @sin(2.0 * std.math.pi * bin * t));
+    }
+}
+
+test "spectrum reads the amplitude of a bin-centred sine for every window" {
+    const windows = [_]WindowType{ .hann, .hamming, .blackman_harris, .rectangular };
+    var samples: [FFT_SIZE]f32 = undefined;
+    var bins: [NUM_BINS]f32 = undefined;
+    for (windows) |w| {
+        const analyzer = FftAnalyzer.initWithWindow(w);
+        testSine(&samples, 100.0, 0.8, 0.0);
+        analyzer.computeSpectrum(&samples, &bins);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.8), bins[100], 1.0e-3);
+        // A constant signal reads its own value in bin 0, not twice that.
+        testSine(&samples, 100.0, 0.0, 0.25);
+        analyzer.computeSpectrum(&samples, &bins);
+        try std.testing.expectApproxEqAbs(@as(f32, 0.25), bins[0], 1.0e-3);
+    }
+    var db: [NUM_BINS]f32 = undefined;
+    testSine(&samples, 64.0, 1.0, 0.0);
+    FftAnalyzer.init().computeSpectrumDb(&samples, &db, -120.0);
+    try std.testing.expectApproxEqAbs(@as(f32, 0.0), db[64], 0.01);
+}
+
+test "FFT agrees with a direct f64 DFT" {
+    const analyzer = FftAnalyzer.init();
+    var prng = std.Random.DefaultPrng.init(7);
+    var samples: [FFT_SIZE]f32 = undefined;
+    for (&samples) |*s| s.* = prng.random().float(f32) * 2.0 - 1.0;
+    var out: [FFT_SIZE]Complex = undefined;
+    analyzer.computeComplexFft(&samples, false, &out);
+    for ([_]usize{ 0, 1, 2, 77, 255, 256, 511, 512, 513, 1023 }) |k| {
+        var re: f64 = 0.0;
+        var im: f64 = 0.0;
+        for (samples, 0..) |s, n| {
+            const a = -2.0 * std.math.pi * @as(f64, @floatFromInt((k * n) % FFT_SIZE)) / @as(f64, FFT_SIZE);
+            re += @as(f64, s) * @cos(a);
+            im += @as(f64, s) * @sin(a);
+        }
+        try std.testing.expectApproxEqAbs(re, @as(f64, out[k].r), 2.0e-4);
+        try std.testing.expectApproxEqAbs(im, @as(f64, out[k].i), 2.0e-4);
+    }
 }
