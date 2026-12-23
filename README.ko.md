@@ -2,17 +2,17 @@
 
 오디오 DSP 모듈러 신시사이저 및 오실로스코프 (Audio DSP Modular Synthesizer & Oscilloscope)
 
-고정밀 비트 단위 오디오 DSP 모듈러 신시사이저 엔진 및 1024포인트 실시간 FFT 스펙트럼 분석기로, 네이티브 바이너리와 약 32 KB(ReleaseSmall) 크기의 독립형 WebAssembly 아티팩트(`-target wasm32-freestanding`)로 컴파일되는 Zig 기반 시스템입니다.
+오디오 DSP 모듈러 신시사이저 엔진 및 1024포인트 실시간 FFT 스펙트럼 분석기로, 네이티브 바이너리와 약 33 KB(ReleaseSmall) 크기의 독립형 WebAssembly 아티팩트(`-target wasm32-freestanding`)로 컴파일되는 Zig 기반 시스템입니다.
 
 [English Documentation](README.md) • [Interactive WebAssembly Demo](https://omakasekim.github.io/celestine/)
 
 ## 아키텍처
 
-- 대역 제한 오실레이터 (Band-Limited Oscillators): Sinc 및 PolyBLEP (다항식 대역 제한 스텝) 알고리즘을 적용하여 톱니파(Sawtooth) 및 사각파(Square)의 에일리어싱 고조파를 억제합니다.
+- 대역 제한 오실레이터 (Band-Limited Oscillators): 톱니파와 사각파는 PolyBLEP(다항식 대역 제한 스텝), 삼각파는 PolyBLAMP로 보정합니다. 에일리어싱은 줄어들 뿐 완전히 없어지지는 않습니다(측정값은 README.md 참고).
 - 상태 변수 필터 (State Variable Filter, SVF): 공진(Resonance/Q) 및 엔벨로프 트래킹을 통해 로우패스, 하이패스, 밴드패스, 노치 출력을 연속적으로 제공합니다.
 - 모듈러 변조: 듀얼 오퍼레이터 주파수 변조(FM) 및 가산 합성 라우팅, ADSR 진폭 및 필터 컷오프 엔벨로프를 지원합니다.
-- 실시간 FFT 분석기: 인플레이스 Radix-2 Cooley-Tukey 1024포인트 FFT와 Hann 윈도우를 결합하여 HTML5 Canvas 오실로스코프를 위한 512 크기 스펙트럼 빈을 추출합니다.
-- 런타임 제로 할당: 가비지 컬렉션이나 힙 할당 없이 고정 스택 및 호출자가 제공한 링 버퍼 내에서 렌더 루프가 완전히 실행됩니다.
+- 실시간 FFT 분석기: 인플레이스 Radix-2 Cooley-Tukey 1024포인트 FFT와 Hann 윈도우를 결합하여 512개 스펙트럼 빈을 추출합니다. 창 함수 이득을 보정하므로 빈 중앙의 진폭 0.8 사인파는 어떤 창에서도 0.8로 표시됩니다.
+- 런타임 제로 할당: 가비지 컬렉션이나 힙 할당 없이 엔진 자체의 고정 버퍼와 스택 내에서 렌더 루프가 완전히 실행됩니다.
 
 ## 0.4.0 변경 사항
 
@@ -36,6 +36,10 @@ float* celestine_get_spectrum(void);
 uint32_t celestine_get_spectrum_size(void);
 float* celestine_get_buffer_ptr(void);
 ```
+
+`celestine_set_param`의 매개변수 번호 0-35와 범위는 [README.md](README.md)의 표에 있습니다. 32는 서스테인 페달, 33과 34는 코러스 속도와 깊이, 35는 딜레이 댐핑입니다.
+
+CLI는 알 수 없는 옵션, 프리셋, 값에 대해 stderr 메시지와 종료 코드 2를, 파일 쓰기 실패에는 종료 코드 1을 반환합니다.
 
 ## 빌드 및 테스트
 

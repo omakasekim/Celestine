@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+### Fixed
+- Spectrum magnitudes were not corrected for the window: a full-scale sine read 0.5 with Hann and 0.36 with Blackman-Harris (-6 and -9 dB in `computeSpectrumDb`), and bin 0 read twice the constant part. A sine now reads its amplitude with every window.
+- `render` and `chord` cut the length down to whole 1024-frame blocks while reporting the requested seconds; the file now has exactly the requested length.
+- Turning the delay off and later on again replayed up to 93 ms of old audio.
+- Clicks when a sounding voice was retriggered or stolen with another velocity, and when the master volume or mono/poly mode changed during a note. These gains now ramp over 3 to 4 ms.
+- Preset delays were silently shortened at high sample rates (65 ms became 21 ms at 192 kHz). The delay line grew from 4096 to 16384 samples.
+- The filter became unstable at sample rates below 41 Hz (`celestine_init` accepts any rate from 1 Hz).
+- A note number above 127 passed from JavaScript with glide on could leave the voice without a valid pitch for good.
+- CLI: output redirected to a file that another command had written to overwrote it from the start. Unknown commands, options, presets and unreadable values were ignored or replaced by defaults with exit code 0; they are now errors (exit code 2). Notes and frequencies the sample rate cannot carry are refused instead of sounding at another pitch.
+- WAV: a frame count that does not fit the 32-bit header is refused instead of overflowing.
+- README: the oscillators use PolyBLEP and PolyBLAMP, not sinc tables.
+
+### Added
+- `celestine_set_param` ids 32 (sustain pedal), 33 and 34 (chorus rate and depth) and 35 (delay damping), and a table of all parameters in the README.
+- Measured aliasing and pitch accuracy in the README; FFT test against a direct f64 DFT.
+
+Output for unchanged notes and parameters is bit-identical to 0.4.0.
+
 ## 0.4.0 - 2026-12-22
 
 ### Changed
