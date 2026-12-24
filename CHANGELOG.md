@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.5.0 - 2026-12-24
 
 ### Fixed
 - Spectrum magnitudes were not corrected for the window: a full-scale sine read 0.5 with Hann and 0.36 with Blackman-Harris (-6 and -9 dB in `computeSpectrumDb`), and bin 0 read twice the constant part. A sine now reads its amplitude with every window.
