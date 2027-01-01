@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## Unreleased
+## 0.5.1 - 2027-01-02
 
 ### Fixed
 - Changing an envelope time or the sustain level while a note was being released recomputed the linear release from the sustain level instead of the level the release had started at. A note let go during its attack with sustain at 0 then faded for 190 s instead of 0.2 s and kept its voice busy; with sustain at 0.1 it took 1.8 s. The release now keeps its length.

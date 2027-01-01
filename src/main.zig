@@ -10,7 +10,7 @@ pub const poly = @import("poly.zig");
 pub const wav = @import("wav.zig");
 pub const wasm = @import("wasm.zig");
 
-const VERSION = "0.5.0";
+const VERSION = "0.5.1";
 
 pub fn main(init: std.process.Init) !void {
     var out_buf: [4096]u8 = undefined;
