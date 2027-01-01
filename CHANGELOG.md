@@ -6,6 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - Changing an envelope time or the sustain level while a note was being released recomputed the linear release from the sustain level instead of the level the release had started at. A note let go during its attack with sustain at 0 then faded for 190 s instead of 0.2 s and kept its voice busy; with sustain at 0.1 it took 1.8 s. The release now keeps its length.
+- Changing the sustain level (`celestine_set_param` ids 13 and 17) of a held note stepped its loudness within one sample, which clicks. The level now moves at the speed of the other gain ramps, full scale in 4 ms.
+
+Output is bit-identical to 0.5.0 unless an envelope parameter changes while a note sounds.
 
 ## 0.5.0 - 2026-12-24
 

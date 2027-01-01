@@ -162,6 +162,14 @@ pub const Adsr = struct {
         self.release_rate = self.release_start / r_samples;
     }
 
+    /// Follows a sustain level changed while the note sounds at the speed of the
+    /// velocity ramp (full scale in 4 ms) instead of stepping to it.
+    fn approachSustain(self: *Adsr) void {
+        const step = 1.0 / fmath.max(1.0, self.sample_rate * VELOCITY_RAMP_SEC);
+        const diff = self.sustain_level - self.current_value;
+        self.current_value = if (@abs(diff) <= step) self.sustain_level else self.current_value + std.math.copysign(step, diff);
+    }
+
     pub fn nextSample(self: *Adsr) f32 {
         switch (self.state) {
             .idle => {
@@ -179,18 +187,22 @@ pub const Adsr = struct {
                 }
             },
             .decay => {
+                const previous = self.current_value;
                 if (self.curve == .exponential) {
                     self.current_value = self.decay_base + (self.current_value * self.decay_coef);
                 } else {
                     self.current_value -= self.decay_rate;
                 }
                 if (self.current_value <= self.sustain_level) {
-                    self.current_value = self.sustain_level;
                     self.state = .sustain;
+                    // Below the level before this step already: it was raised during the decay
+                    const raised = previous < self.sustain_level;
+                    self.current_value = if (raised) previous else self.sustain_level;
+                    if (raised) self.approachSustain();
                 }
             },
             .sustain => {
-                self.current_value = self.sustain_level;
+                if (self.current_value != self.sustain_level) self.approachSustain();
             },
             .release => {
                 if (self.curve == .exponential) {
@@ -329,5 +341,27 @@ test "changing envelope times during a release does not stretch it" {
             _ = adsr.nextSample();
         }
         try std.testing.expect(released >= 8_800 and released <= 8_840); // 0.2 s
+    }
+}
+
+test "changing the sustain level of a held note does not step the output" {
+    for ([_]EnvelopeCurve{ .linear, .exponential }) |curve| {
+        for ([_][2]f32{ .{ 0.1, 1.0 }, .{ 1.0, 0.1 } }) |change| {
+            for ([_]usize{ 1_000, 8_000 }) |held| { // in the decay, and in the sustain
+                var adsr = Adsr.init(44100.0);
+                adsr.setCurve(curve);
+                adsr.setParameters(0.01, 0.1, change[0], 0.2);
+                adsr.gateOn(1.0);
+                var prev: f32 = 0.0;
+                for (0..held) |_| prev = adsr.nextSample();
+                adsr.setSustain(change[1]);
+                for (0..8_000) |_| {
+                    const v = adsr.nextSample();
+                    try std.testing.expect(@abs(v - prev) < 0.01);
+                    prev = v;
+                }
+                try std.testing.expectApproxEqAbs(change[1], prev, 1.0e-3);
+            }
+        }
     }
 }
