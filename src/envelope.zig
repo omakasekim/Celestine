@@ -41,6 +41,8 @@ pub const Adsr = struct {
     decay_sec: f32 = 0.1,
     release_sec: f32 = 0.2,
     release_samples: f32 = 8820.0,
+    // Level at which the running release began
+    release_start: f32 = 0.0,
 
     curve: EnvelopeCurve = .linear,
     attack_coef: f32 = 0.0,
@@ -87,8 +89,9 @@ pub const Adsr = struct {
 
         self.attack_rate = 1.0 / a_samples;
         self.decay_rate = (1.0 - safe_s) / d_samples;
-        // Guard against zero release_rate when sustain == 0.0
-        const nominal_release_start = fmath.max(safe_s, 1.0e-3);
+        // A running release keeps the level it began at; otherwise assume the sustain
+        // level, guarding against a zero release_rate when sustain == 0.0
+        const nominal_release_start = if (self.state == .release) self.release_start else fmath.max(safe_s, 1.0e-3);
         self.release_rate = nominal_release_start / r_samples;
 
         // Precompute analog RC exponential coefficients
@@ -155,7 +158,8 @@ pub const Adsr = struct {
         // Scale linear release slope from actual current_value so release duration is
         // accurate from any stage (attack, decay, or sustain) and never stalls at 0.
         const r_samples = fmath.max(1.0, self.release_samples);
-        self.release_rate = fmath.max(self.current_value, 1.0e-4) / r_samples;
+        self.release_start = fmath.max(self.current_value, 1.0e-4);
+        self.release_rate = self.release_start / r_samples;
     }
 
     pub fn nextSample(self: *Adsr) f32 {
@@ -308,5 +312,22 @@ test "retriggering with another velocity does not step the output" {
             prev = v;
         }
         try std.testing.expectApproxEqAbs(@as(f32, 0.16), prev, 1.0e-3);
+    }
+}
+
+test "changing envelope times during a release does not stretch it" {
+    // Released in the attack, far above a sustain level of 0.
+    for ([_]f32{ 0.0, 0.1 }) |sustain| {
+        var adsr = Adsr.init(44100.0);
+        adsr.setParameters(0.01, 0.1, sustain, 0.2);
+        adsr.gateOn(1.0);
+        for (0..400) |_| _ = adsr.nextSample();
+        adsr.gateOff();
+        var released: usize = 0;
+        while (adsr.isActive() and released < 20_000) : (released += 1) {
+            if (released % 64 == 0) adsr.setAttack(0.01 + 0.001 * @as(f32, @floatFromInt(released % 5)));
+            _ = adsr.nextSample();
+        }
+        try std.testing.expect(released >= 8_800 and released <= 8_840); // 0.2 s
     }
 }
